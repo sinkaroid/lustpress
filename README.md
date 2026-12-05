@@ -96,6 +96,9 @@ To handle several requests, You also need [Redis](https://redis.io/) for persist
 Rename `.env.schema` to `.env` and fill the value with your own
 
 ```bash
+# Enable or disable the GraphQL endpoint (/graphql). Set to true to enable.
+LUSTPRESS_GRAPHQL = true
+
 # default port
 PORT = 3000
 
@@ -117,17 +120,45 @@ ENABLE_DEBUG_LOG = false
     docker pull ghcr.io/sinkaroid/lustpress:latest
     docker run -p 3000:3000 -d ghcr.io/sinkaroid/lustpress:latest
 
-### Docker (adjust your own)
+### Docker or Podman
 
 ```bash
 docker run -d \
   --name=lustpress \
+  --restart unless-stopped \
   -p 3028:3000 \
   -e LUSTPRESS_GRAPHQL=true \
   -e REDIS_URL='redis://default:somenicepassword@redis-666.c10.us-east-6-6.ec666.cloud.redislabs.com:1337' \
   -e EXPIRE_CACHE='1' \
   -e USER_AGENT='lustpress/9.1.0 rustc/1.96.0' \
   -e ENABLE_DEBUG_LOG=false \
+  ghcr.io/sinkaroid/lustpress:latest
+```
+
+#### With tuning (Adjust your demand)
+
+> [!IMPORTANT]
+>
+> Optional low-memory tuning flags (omitted by default so Tokio, glibc, THP, and cache keep native defaults, see [.env.schema](./.env.schema))
+
+```bash
+docker run -d \
+  --name=lustpress \
+  --restart unless-stopped \
+  -p 3028:3000 \
+  -e LUSTPRESS_GRAPHQL=true \
+  -e REDIS_URL='redis://default:somenicepassword@redis-666.c10.us-east-6-6.ec666.cloud.redislabs.com:1337' \
+  -e EXPIRE_CACHE='1' \
+  -e USER_AGENT='lustpress/9.1.0 rustc/1.96.0' \
+  -e ENABLE_DEBUG_LOG=false \
+  -e TOKIO_WORKER_THREADS='2' \
+  -e MALLOC_ARENA_MAX='2' \
+  -e MALLOC_MMAP_THRESHOLD_='131072' \
+  -e MALLOC_TRIM_THRESHOLD_='131072' \
+  -e MALLOC_TOP_PAD_='65536' \
+  -e MALLOC_TRIM='true' \
+  -e DISABLE_THP='true' \
+  -e CACHE_COMPRESS='true' \
   ghcr.io/sinkaroid/lustpress:latest
 ```
 

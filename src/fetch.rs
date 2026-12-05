@@ -358,6 +358,13 @@ impl FetchService {
                 .await
                 .map_err(|e| AppError::Internal(e.to_string()))?;
 
+            if !retry_res.status().is_success() {
+                return Err(AppError::Upstream {
+                    status: retry_res.status(),
+                    url: url.to_string(),
+                });
+            }
+
             let retry_bytes = retry_res
                 .bytes()
                 .await

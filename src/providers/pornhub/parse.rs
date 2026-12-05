@@ -155,27 +155,7 @@ pub fn parse_pornhub_get(body: &[u8]) -> Result<VideoResponse, AppError> {
     })
 }
 
-pub fn parse_pornhub_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
-    let html_str = String::from_utf8_lossy(body);
-    let is_related = url.contains("view_video.php");
-
-    // Do not prune at pagination for view_video.php (?related) since comment
-    // pagination or tab controls may precede recommended video containers (div.wrap).
-    let end_pos = if is_related {
-        html_str
-            .find("<footer")
-            .or_else(|| html_str.find("class=\"footer-wrap\""))
-            .unwrap_or(html_str.len())
-    } else {
-        html_str
-            .find("class=\"page_numbers\"")
-            .or_else(|| html_str.find("class=\"pagination\""))
-            .or_else(|| html_str.find("<footer"))
-            .or_else(|| html_str.find("class=\"footer-wrap\""))
-            .unwrap_or(html_str.len())
-    };
-    let document = Html::parse_document(&html_str[..end_pos]);
-
+fn extract_pornhub_search_items(document: &Html) -> Vec<SearchItem> {
     let mut items = Vec::new();
 
     for el in document.select(&SEL_SEARCH_WRAP) {
@@ -230,6 +210,38 @@ pub fn parse_pornhub_search(body: &[u8], url: &str) -> Result<SearchResponse, Ap
             uploader: None,
             video: Some(video),
         });
+    }
+
+    items
+}
+
+pub fn parse_pornhub_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
+    let html_str = String::from_utf8_lossy(body);
+    let is_related = url.contains("view_video.php");
+
+    // Do not prune at pagination for view_video.php (?related) since comment
+    // pagination or tab controls may precede recommended video containers (div.wrap).
+    let end_pos = if is_related {
+        html_str
+            .find("<footer")
+            .or_else(|| html_str.find("class=\"footer-wrap\""))
+            .unwrap_or(html_str.len())
+    } else {
+        html_str
+            .find("class=\"page_numbers\"")
+            .or_else(|| html_str.find("class=\"pagination\""))
+            .or_else(|| html_str.find("<footer"))
+            .or_else(|| html_str.find("class=\"footer-wrap\""))
+            .unwrap_or(html_str.len())
+    };
+    let mut items = {
+        let document = Html::parse_document(&html_str[..end_pos]);
+        extract_pornhub_search_items(&document)
+    };
+
+    if items.is_empty() && end_pos < html_str.len() {
+        let full_doc = Html::parse_document(&html_str);
+        items = extract_pornhub_search_items(&full_doc);
     }
 
     if items.is_empty() {
@@ -305,5 +317,29 @@ mod tests {
         assert_eq!(res.data.len(), 1);
         assert_eq!(res.data[0].id, "phrelated99");
         assert_eq!(res.data[0].title.as_deref(), Some("Related Video 1"));
+    }
+
+    #[test]
+    fn test_parse_pornhub_search_premature_footer_fallback() {
+        let mock_html = r##"
+        <html>
+        <body>
+            <!-- <footer comment/metadata marker before actual cards -->
+            <div class="wrap">
+                <a href="/view_video.php?viewkey=phfallback1" title="Fallback Video"></a>
+                <img src="https://di.phncdn.com/fb.jpg" />
+                <var class="duration">05:00</var>
+                <div class="videoDetailsBlock"><span class="views">10K</span></div>
+            </div>
+        </body>
+        </html>
+        "##;
+        let res = parse_pornhub_search(
+            mock_html.as_bytes(),
+            "https://www.pornhub.com/video/search?search=test",
+        )
+        .expect("Adaptive fallback should recover results after premature <footer");
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0].id, "phfallback1");
     }
 }

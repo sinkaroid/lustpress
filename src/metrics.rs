@@ -34,7 +34,8 @@ pub static METRICS_DISK_WRITE: AtomicU64 = AtomicU64::new(0);
 pub static SYSTEM_TOTAL_MEM: AtomicU64 = AtomicU64::new(0);
 pub static SYSTEM_USED_MEM: AtomicU64 = AtomicU64::new(0);
 
-pub fn init_metrics() {
+pub fn init_metrics(malloc_trim: bool) {
+    let _ = malloc_trim;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -60,8 +61,11 @@ pub fn init_metrics() {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;
 
-            // Trim freed heap pages back to the kernel OS (glibc arena release)
-            crate::util::trim_memory();
+            // Opt-in Linux glibc heap trimming offloaded to blocking pool
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            if malloc_trim {
+                let _ = tokio::task::spawn_blocking(crate::util::trim_memory).await;
+            }
 
             // Event loop lag measurement (scheduler lag)
             let start = Instant::now();
@@ -312,9 +316,6 @@ pub async fn telemetry_middleware(req: Request<Body>, next: Next) -> Response {
     metric
         .duration_sum_micros
         .fetch_add(elapsed.as_micros() as u64, Ordering::Relaxed);
-
-    // Actively trim freed glibc heap pages after request AST DOM is dropped
-    crate::util::trim_memory();
 
     res
 }

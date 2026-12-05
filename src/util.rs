@@ -41,7 +41,11 @@ pub fn is_valid_id(id: &str) -> bool {
     if clean.is_empty() || clean.len() > 256 {
         return false;
     }
-    if clean.contains("..")
+    if clean.starts_with('.')
+        || clean.ends_with('.')
+        || clean.contains("..")
+        || clean.contains("./")
+        || clean.contains("/.")
         || clean.contains('&')
         || clean.contains('?')
         || clean.contains('#')
@@ -52,7 +56,7 @@ pub fn is_valid_id(id: &str) -> bool {
     }
     clean
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '/')
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '/' || c == '.')
 }
 
 #[cfg(test)]
@@ -64,10 +68,16 @@ mod tests {
         assert!(is_valid_id("ph12345"));
         assert!(is_valid_id("video-12345"));
         assert!(is_valid_id("12345/sample_title-slug"));
+        assert!(is_valid_id("video.ooiihap0e4f/makima_office"));
+        assert!(is_valid_id("/video.ooiihap0e4f/makima_office"));
         assert!(!is_valid_id(""));
         assert!(!is_valid_id("ph123&evil=1"));
         assert!(!is_valid_id("ph123#fragment"));
         assert!(!is_valid_id("../etc/passwd"));
+        assert!(!is_valid_id("./video-123"));
+        assert!(!is_valid_id("foo/.hidden"));
+        assert!(!is_valid_id(".hidden"));
+        assert!(!is_valid_id("trailing."));
         assert!(!is_valid_id("id with spaces"));
     }
 

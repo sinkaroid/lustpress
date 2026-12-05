@@ -24,9 +24,9 @@ This repository strictly adheres to the **`rust-shapeshift`** engineering discip
 ### When working on this codebase, always apply:
 
 1. **Zero-Panic Guarantee**: `#![deny(clippy::unwrap_used, clippy::expect_used)]` is enforced at the root. Always propagate errors using `Result<T, AppError>` or fallback defaults.
-2. **Allocator Hygiene**:
-   - Standard system allocator with `ENV MALLOC_ARENA_MAX=2` enforced in `Dockerfile`.
-   - Call `crate::util::trim_memory()` in middleware / loops to ensure pages return to the OS kernel.
+2. **Allocator & Runtime Hygiene**:
+   - Leave system allocator, THP, and Tokio worker threads at runtime defaults unless explicitly tuned at deploy time (`TOKIO_WORKER_THREADS`, `MALLOC_ARENA_MAX`, `MALLOC_TRIM=true`, `DISABLE_THP=true`, `CACHE_COMPRESS=true`).
+   - Never call `crate::util::trim_memory()` on the per-request HTTP middleware hot path; periodic trimming is opt-in via `MALLOC_TRIM=true` and offloaded via `spawn_blocking`.
 3. **Zero-Copy & Pre-Parse Pruning**:
    - Truncate or window-scan byte slices (`bytes.windows(...)`) instead of allocating multi-megabyte `String` heap buffers.
    - Drop `scraper::Html` AST trees immediately after data extraction.
@@ -87,6 +87,6 @@ lustpress/
 │   ├── cache/                 # Redis Pool & byte-weighted Moka fallback
 │   ├── error/                 # AppError and IntoResponse implementation
 │   └── providers/             # Scraper modules (pornhub, redtube, xvideos, etc.)
-├── Dockerfile                 # Multi-stage build, MALLOC_ARENA_MAX=2, non-root user
+├── Dockerfile                 # Multi-stage build, non-root user (low-mem env opt-in at runtime)
 └── AGENTS.md                  # This file
 ```

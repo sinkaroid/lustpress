@@ -28,6 +28,7 @@ impl AppState {
             config.cache_max_bytes,
             config.expire_cache_hours,
             config.redis_url.as_deref(),
+            config.cache_compress,
         )?;
 
         let mut headers = reqwest::header::HeaderMap::new();

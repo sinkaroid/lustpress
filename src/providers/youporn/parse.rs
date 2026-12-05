@@ -149,14 +149,7 @@ pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
     })
 }
 
-pub fn parse_youporn_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
-    let html_str = String::from_utf8_lossy(body);
-    let end_pos = html_str
-        .find("<footer")
-        .or_else(|| html_str.find("id=\"footer\""))
-        .unwrap_or(html_str.len());
-    let document = Html::parse_document(&html_str[..end_pos]);
-
+fn extract_youporn_search_items(document: &Html) -> Vec<SearchItem> {
     let mut items = Vec::new();
 
     for el in document.select(&SEL_SEARCH_CARDS) {
@@ -215,6 +208,25 @@ pub fn parse_youporn_search(body: &[u8], url: &str) -> Result<SearchResponse, Ap
             uploader: None,
             video: Some(video),
         });
+    }
+
+    items
+}
+
+pub fn parse_youporn_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
+    let html_str = String::from_utf8_lossy(body);
+    let end_pos = html_str
+        .find("<footer")
+        .or_else(|| html_str.find("id=\"footer\""))
+        .unwrap_or(html_str.len());
+    let mut items = {
+        let document = Html::parse_document(&html_str[..end_pos]);
+        extract_youporn_search_items(&document)
+    };
+
+    if items.is_empty() && end_pos < html_str.len() {
+        let full_doc = Html::parse_document(&html_str);
+        items = extract_youporn_search_items(&full_doc);
     }
 
     if items.is_empty() {

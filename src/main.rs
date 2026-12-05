@@ -8,29 +8,34 @@ use tower_http::cors::CorsLayer;
 use tracing::info;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    // Disable Transparent Huge Pages (THP) on Linux to prevent 2MB memory lock-in
+    // Load .env early so opt-in runtime flags (DISABLE_THP, TOKIO_WORKER_THREADS) work locally too
+    dotenvy::dotenv().ok();
+
+    // Opt-in Transparent Huge Pages (THP) disable on Linux (default: leave kernel default)
     #[cfg(target_os = "linux")]
-    unsafe {
-        libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
+    if std::env::var("DISABLE_THP")
+        .map(|v| lustpress::config::parse_bool_env(&v))
+        .unwrap_or(false)
+    {
+        unsafe {
+            libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
+        }
     }
 
-    let worker_threads = std::env::var("TOKIO_WORKER_THREADS")
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    if let Some(worker_threads) = std::env::var("TOKIO_WORKER_THREADS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(2);
+        .filter(|&n| n > 0)
+    {
+        builder.worker_threads(worker_threads);
+    }
 
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(worker_threads)
-        .enable_all()
-        .build()?
-        .block_on(async_main())
+    builder.enable_all().build()?.block_on(async_main())
 }
 
 async fn async_main() -> Result<(), Box<dyn Error>> {
-    // 1. Load .env if present
-    dotenvy::dotenv().ok();
-
-    // 2. Parse configuration
+    // 1. Parse configuration
     let config = match Config::from_env() {
         Ok(cfg) => cfg,
         Err(err) => {
@@ -52,7 +57,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
     info!("Starting lustpress v{}", env!("CARGO_PKG_VERSION"));
 
     // 4. Initialize Prometheus metrics collector
-    lustpress::metrics::init_metrics();
+    lustpress::metrics::init_metrics(config.malloc_trim);
 
     // 5. Initialize shared state
     let state = match AppState::new(config.clone()).await {
@@ -85,7 +90,6 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         loop {
             interval.tick().await;
             cache_maint.run_pending_tasks().await;
-            lustpress::util::trim_memory();
         }
     });
 

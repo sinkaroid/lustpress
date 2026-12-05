@@ -1,7 +1,15 @@
 use crate::error::AppError;
 use crate::model::{SearchResponse, VideoResponse};
 use crate::state::AppState;
-use crate::util::encode_query;
+use crate::util::{encode_query, is_valid_id};
+
+fn validate_video_id(id: Option<String>) -> Result<String, AppError> {
+    let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+    if !is_valid_id(&video_id) {
+        return Err(AppError::Validation("Invalid video ID format".to_string()));
+    }
+    Ok(video_id)
+}
 use async_graphql::{Context, EmptyMutation, EmptySubscription, Object, Schema};
 use async_graphql_axum::{GraphQLRequest, GraphQLResponse};
 use axum::response::IntoResponse;
@@ -56,7 +64,7 @@ impl PornhubQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let url = format!("https://www.pornhub.com/view_video.php?viewkey={video_id}");
         let body = state.fetch.fetch_body(&url).await?;
         crate::providers::pornhub::parse::parse_pornhub_get(&body)
@@ -99,7 +107,7 @@ impl PornhubQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let url = format!("https://www.pornhub.com/view_video.php?viewkey={video_id}");
         let body = state.fetch.fetch_body(&url).await?;
         crate::providers::pornhub::parse::parse_pornhub_search(&body, &url)
@@ -116,7 +124,7 @@ impl XnxxQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let url = if video_id.starts_with("video") {
             format!("https://www.xnxx.com/{video_id}")
         } else {
@@ -175,7 +183,7 @@ impl XnxxQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let url = if video_id.starts_with("video") {
             format!("https://www.xnxx.com/{video_id}")
         } else {
@@ -196,7 +204,7 @@ impl RedtubeQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let url = format!(
             "https://www.redtube.com/{}",
             video_id.trim_start_matches('/')
@@ -250,7 +258,7 @@ impl RedtubeQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let url = format!(
             "https://www.redtube.com/{}",
             video_id.trim_start_matches('/')
@@ -270,7 +278,7 @@ impl XvideosQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let clean = video_id.trim_start_matches('/');
         let url = if clean.starts_with("video") {
             format!("https://www.xvideos.com/{clean}")
@@ -331,7 +339,7 @@ impl XvideosQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let clean = video_id.trim_start_matches('/');
         let url = if clean.starts_with("video") {
             format!("https://www.xvideos.com/{clean}")
@@ -353,7 +361,7 @@ impl XhamsterQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let url = format!(
             "https://xhamster.com/videos/{}",
             video_id.trim_start_matches('/')
@@ -410,7 +418,7 @@ impl XhamsterQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let url = format!("https://xhamster.com/{}", video_id.trim_start_matches('/'));
         let body = state.fetch.fetch_body(&url).await?;
         crate::providers::xhamster::parse::parse_xhamster_search(&body, &url)
@@ -427,7 +435,7 @@ impl YoupornQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let url = format!(
             "https://www.youporn.com/watch/{}",
             video_id.trim_start_matches('/')
@@ -481,7 +489,7 @@ impl YoupornQueries {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
+        let video_id = validate_video_id(id)?;
         let url = format!(
             "https://www.youporn.com/watch/{}",
             video_id.trim_start_matches('/')

@@ -1,6 +1,6 @@
 [package]
 name = "lustpress"
-version = "9.1.10"
+version = "9.1.11"
 edition = "2024"
 rust-version = "1.96.0"
 authors = ["sinkaroid"]
