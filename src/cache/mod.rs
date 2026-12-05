@@ -1,3 +1,4 @@
+use crate::util::sanitize_url_credentials;
 use deadpool_redis::redis::AsyncCommands;
 use deadpool_redis::{Config as RedisConfig, Pool as RedisPool, Runtime};
 use flate2::Compression;
@@ -7,6 +8,8 @@ use moka::future::Cache as MokaCache;
 use std::io::{Read, Write};
 use std::time::Duration;
 use tracing::{debug, info, warn};
+
+const INLINE_CODEC_LIMIT: usize = 16 * 1024;
 
 /// Compresses bytes using fast Gzip if payload exceeds 512 bytes.
 /// Payloads <= 512 bytes remain uncompressed to avoid compression overhead.
@@ -39,14 +42,26 @@ pub fn decompress_payload(data: Vec<u8>) -> Vec<u8> {
     data
 }
 
-fn sanitize_redis_url(url: &str) -> String {
-    if let Ok(mut parsed) = url::Url::parse(url) {
-        if parsed.password().is_some() {
-            let _ = parsed.set_password(Some("*****"));
-        }
-        parsed.to_string()
+async fn compress_payload_async(data: Vec<u8>) -> Option<Vec<u8>> {
+    if data.len() <= INLINE_CODEC_LIMIT {
+        Some(compress_payload(data))
     } else {
-        "redis://[redacted]".to_string()
+        tokio::task::spawn_blocking(move || compress_payload(data))
+            .await
+            .ok()
+    }
+}
+
+async fn decompress_payload_async(data: Vec<u8>) -> Option<Vec<u8>> {
+    if data.len() < 2 || data[0] != 0x1f || data[1] != 0x8b {
+        return Some(data);
+    }
+    if data.len() <= INLINE_CODEC_LIMIT {
+        Some(decompress_payload(data))
+    } else {
+        tokio::task::spawn_blocking(move || decompress_payload(data))
+            .await
+            .ok()
     }
 }
 
@@ -61,19 +76,25 @@ pub struct CacheService {
     backend: CacheBackend,
     ttl: Duration,
     prefix: String,
+    compress: bool,
 }
 
 impl CacheService {
-    pub fn new(max_bytes: u64, ttl_hours: u64, redis_url: Option<&str>) -> Result<Self, String> {
+    pub fn new(
+        max_bytes: u64,
+        ttl_hours: u64,
+        redis_url: Option<&str>,
+        compress: bool,
+    ) -> Result<Self, String> {
         let ttl = Duration::from_secs(ttl_hours * 3600);
 
         let backend = if let Some(url) = redis_url {
             info!(
                 "Initializing Redis cache backend with url: {}",
-                sanitize_redis_url(url)
+                sanitize_url_credentials(url, "redis://[redacted]")
             );
             let mut cfg = RedisConfig::from_url(url);
-            let mut pool_cfg = deadpool_redis::PoolConfig::new(4);
+            let mut pool_cfg = deadpool_redis::PoolConfig::new(16);
             pool_cfg.timeouts.wait = Some(Duration::from_secs(3));
             pool_cfg.timeouts.recycle = Some(Duration::from_secs(2));
             cfg.pool = Some(pool_cfg);
@@ -89,9 +110,10 @@ impl CacheService {
             }
         } else {
             info!(
-                "No REDIS_URL configured. Initializing byte-bounded in-memory Moka cache backend (byte budget: {} bytes, max ~{:.1} MB).",
+                "No REDIS_URL configured. Initializing byte-bounded in-memory Moka cache backend (byte budget: {} bytes, max ~{:.1} MB, gzip_compress={}).",
                 max_bytes,
-                (max_bytes as f64) / (1024.0 * 1024.0)
+                (max_bytes as f64) / (1024.0 * 1024.0),
+                compress
             );
             Self::create_in_memory_backend(max_bytes, ttl)
         };
@@ -100,6 +122,7 @@ impl CacheService {
             backend,
             ttl,
             prefix: "lustpress:rs:".to_string(),
+            compress,
         })
     }
 
@@ -186,7 +209,10 @@ impl CacheService {
             }
         };
 
-        raw.map(decompress_payload)
+        match raw {
+            Some(bytes) => decompress_payload_async(bytes).await,
+            None => None,
+        }
     }
 
     pub async fn set(&self, key: &str, value: Vec<u8>) {
@@ -194,12 +220,19 @@ impl CacheService {
             return;
         }
 
-        let compressed = compress_payload(value);
-        debug!("[CACHE SET] {key} ({} bytes payload)", compressed.len());
+        let payload = if self.compress {
+            match compress_payload_async(value).await {
+                Some(c) => c,
+                None => return,
+            }
+        } else {
+            value
+        };
+        debug!("[CACHE SET] {key} ({} bytes payload)", payload.len());
 
         match &self.backend {
             CacheBackend::InMemory(cache) => {
-                cache.insert(key.to_string(), compressed).await;
+                cache.insert(key.to_string(), payload).await;
             }
             CacheBackend::Redis(pool) => {
                 let mut conn = match pool.get().await {
@@ -212,7 +245,7 @@ impl CacheService {
 
                 let redis_key = format!("{}{}", self.prefix, key);
                 let ttl_secs = self.ttl.as_secs();
-                let res: Result<(), _> = conn.set_ex(&redis_key, compressed, ttl_secs).await;
+                let res: Result<(), _> = conn.set_ex(&redis_key, payload, ttl_secs).await;
                 if let Err(err) = res {
                     warn!("Redis SETEX error: {err}");
                 }
@@ -229,7 +262,7 @@ mod tests {
     #[tokio::test]
     async fn test_byte_weighted_cache_eviction() {
         // Budget: 1000 bytes
-        let cache = CacheService::new(1000, 1, None).unwrap();
+        let cache = CacheService::new(1000, 1, None, false).unwrap();
 
         // Inserting 600 bytes payload
         cache.set("https://example.com/1", vec![1u8; 600]).await;
@@ -250,9 +283,31 @@ mod tests {
 
     #[tokio::test]
     async fn test_random_urls_never_cached() {
-        let cache = CacheService::new(10_000, 1, None).unwrap();
+        let cache = CacheService::new(10_000, 1, None, false).unwrap();
         cache.set("https://example.com/random", vec![1, 2, 3]).await;
         assert!(cache.get("https://example.com/random").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_compress_opt_in_default_false() {
+        let payload = vec![b'a'; 20_000];
+        let cache_uncompressed = CacheService::new(100_000, 1, None, false).unwrap();
+        cache_uncompressed
+            .set("https://example.com/raw", payload.clone())
+            .await;
+        assert_eq!(
+            cache_uncompressed.get("https://example.com/raw").await,
+            Some(payload.clone())
+        );
+
+        let cache_compressed = CacheService::new(100_000, 1, None, true).unwrap();
+        cache_compressed
+            .set("https://example.com/gz", payload.clone())
+            .await;
+        assert_eq!(
+            cache_compressed.get("https://example.com/gz").await,
+            Some(payload)
+        );
     }
 
     #[test]

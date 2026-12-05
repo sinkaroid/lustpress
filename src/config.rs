@@ -17,6 +17,29 @@ pub struct Config {
     pub log_level: String,
     pub log_client_info: bool,
     pub enable_debug_log: bool,
+    pub malloc_trim: bool,
+    pub cache_compress: bool,
+    pub proxy_url: Option<String>,
+}
+
+pub fn parse_bool_env(val: &str) -> bool {
+    matches!(val.trim().to_ascii_lowercase().as_str(), "true" | "1")
+}
+
+fn validate_proxy_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| "Invalid PROXY_URL: must be a valid proxy URL".to_string())?;
+    let scheme = parsed.scheme();
+    if !matches!(scheme, "http" | "https" | "socks5" | "socks5h") {
+        return Err(format!(
+            "Invalid PROXY_URL scheme '{scheme}': expected http, https, socks5, or socks5h"
+        ));
+    }
+    if parsed.host_str().is_none() {
+        return Err("Invalid PROXY_URL: missing proxy host".to_string());
+    }
+    Ok(trimmed.to_string())
 }
 
 impl Config {
@@ -32,7 +55,7 @@ impl Config {
         };
 
         let lustpress_graphql = match env::var("LUSTPRESS_GRAPHQL") {
-            Ok(val) => val.trim().to_lowercase() == "true",
+            Ok(val) => parse_bool_env(&val),
             Err(_) => false,
         };
 
@@ -116,8 +139,23 @@ impl Config {
         };
 
         let log_client_info = match env::var("LOG_CLIENT_INFO") {
-            Ok(val) => val.trim().to_lowercase() == "true",
+            Ok(val) => parse_bool_env(&val),
             Err(_) => false,
+        };
+
+        let malloc_trim = match env::var("MALLOC_TRIM") {
+            Ok(val) => parse_bool_env(&val),
+            Err(_) => false,
+        };
+
+        let cache_compress = match env::var("CACHE_COMPRESS") {
+            Ok(val) => parse_bool_env(&val),
+            Err(_) => false,
+        };
+
+        let proxy_url = match env::var("PROXY_URL") {
+            Ok(val) if !val.trim().is_empty() => Some(validate_proxy_url(&val)?),
+            _ => None,
         };
 
         Ok(Self {
@@ -135,6 +173,9 @@ impl Config {
             log_level,
             log_client_info,
             enable_debug_log,
+            malloc_trim,
+            cache_compress,
+            proxy_url,
         })
     }
 
@@ -156,12 +197,18 @@ mod tests {
                 ("LUSTPRESS_GRAPHQL", None::<&str>),
                 ("ENABLE_DEBUG_LOG", None::<&str>),
                 ("USER_AGENT", None::<&str>),
+                ("MALLOC_TRIM", None::<&str>),
+                ("CACHE_COMPRESS", None::<&str>),
+                ("PROXY_URL", None::<&str>),
             ],
             || {
                 let config = Config::from_env().unwrap();
                 assert_eq!(config.port, 3000);
                 assert!(!config.lustpress_graphql);
                 assert!(!config.enable_debug_log);
+                assert!(!config.malloc_trim);
+                assert!(!config.cache_compress);
+                assert!(config.proxy_url.is_none());
                 assert_eq!(config.expire_cache_hours, 1);
                 assert_eq!(config.cache_max_capacity, 1000);
                 assert_eq!(config.cache_max_bytes, 16 * 1024 * 1024);
@@ -176,6 +223,63 @@ mod tests {
         temp_env::with_var("USER_AGENT", Some("lustpress-custom/1.0.0"), || {
             let config = Config::from_env().unwrap();
             assert_eq!(config.user_agent, "lustpress-custom/1.0.0");
+        });
+    }
+
+    #[test]
+    fn test_opt_in_tuning_flags() {
+        temp_env::with_vars(
+            [
+                ("MALLOC_TRIM", Some("true")),
+                ("CACHE_COMPRESS", Some("1")),
+                ("LUSTPRESS_GRAPHQL", Some("1")),
+            ],
+            || {
+                let config = Config::from_env().unwrap();
+                assert!(config.malloc_trim);
+                assert!(config.cache_compress);
+                assert!(config.lustpress_graphql);
+            },
+        );
+        assert!(parse_bool_env(" TRUE "));
+        assert!(parse_bool_env("1"));
+        assert!(!parse_bool_env("false"));
+        assert!(!parse_bool_env("0"));
+    }
+
+    #[test]
+    fn test_proxy_url_validation() {
+        temp_env::with_var(
+            "PROXY_URL",
+            Some("http://user:pass@203.0.113.10:8080"),
+            || {
+                let config = Config::from_env().unwrap();
+                assert_eq!(
+                    config.proxy_url.as_deref(),
+                    Some("http://user:pass@203.0.113.10:8080")
+                );
+            },
+        );
+        temp_env::with_var(
+            "PROXY_URL",
+            Some("socks5h://proxy.example.com:1080"),
+            || {
+                let config = Config::from_env().unwrap();
+                assert_eq!(
+                    config.proxy_url.as_deref(),
+                    Some("socks5h://proxy.example.com:1080")
+                );
+            },
+        );
+        temp_env::with_var("PROXY_URL", Some("   "), || {
+            let config = Config::from_env().unwrap();
+            assert!(config.proxy_url.is_none());
+        });
+        temp_env::with_var("PROXY_URL", Some("ftp://invalid:21"), || {
+            assert!(Config::from_env().is_err());
+        });
+        temp_env::with_var("PROXY_URL", Some("not-a-valid-url"), || {
+            assert!(Config::from_env().is_err());
         });
     }
 }

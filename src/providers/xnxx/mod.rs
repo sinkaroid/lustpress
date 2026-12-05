@@ -18,7 +18,7 @@ pub struct SearchQuery {
     pub page: Option<String>,
 }
 
-fn build_xnxx_url(id: &str) -> String {
+pub fn build_xnxx_url(id: &str) -> String {
     let clean = id.trim_start_matches('/');
     if clean.starts_with("video") {
         format!("https://www.xnxx.com/{clean}")
@@ -76,9 +76,8 @@ pub async fn related_handler(
     Ok(Json(res))
 }
 
-pub async fn random_handler(
-    State(state): State<AppState>,
-) -> Result<Json<VideoResponse>, AppError> {
+/// Fetches and parses a random video from XNXX's `/search/random/random` feed.
+pub async fn fetch_random_video(state: &AppState) -> Result<VideoResponse, AppError> {
     let random_url = "https://www.xnxx.com/search/random/random";
     let body = state.fetch.fetch_body(random_url).await?;
     let search_res = parse::parse_xnxx_search(&body, random_url)?;
@@ -94,7 +93,13 @@ pub async fn random_handler(
 
     let url = build_xnxx_url(&random_item.id);
     let video_body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_xnxx_get(&video_body)?;
+    parse::parse_xnxx_get(&video_body)
+}
+
+pub async fn random_handler(
+    State(state): State<AppState>,
+) -> Result<Json<VideoResponse>, AppError> {
+    let res = fetch_random_video(&state).await?;
     Ok(Json(res))
 }
 
@@ -104,4 +109,25 @@ pub fn routes() -> Router<AppState> {
         .route("/search", get(search_handler))
         .route("/related", get(related_handler))
         .route("/random", get(random_handler))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_xnxx_url;
+
+    #[test]
+    fn test_build_xnxx_url() {
+        assert_eq!(
+            build_xnxx_url("video-1crugx78/chainsaw_man_hentai"),
+            "https://www.xnxx.com/video-1crugx78/chainsaw_man_hentai"
+        );
+        assert_eq!(
+            build_xnxx_url("/video-1crugx78/chainsaw_man_hentai"),
+            "https://www.xnxx.com/video-1crugx78/chainsaw_man_hentai"
+        );
+        assert_eq!(
+            build_xnxx_url("1crugx78/chainsaw_man_hentai"),
+            "https://www.xnxx.com/video-1crugx78/chainsaw_man_hentai"
+        );
+    }
 }

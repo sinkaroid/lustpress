@@ -24,19 +24,20 @@ The motivation of this project is carry an actionable data related to pornhub an
   - [The problem](#the-problem)
   - [The solution](#the-solution)
   - [Features](#features)
-    - [Running tests](#Running-tests)
+    - [Running tests](#running-tests)
   - [Prerequisites](#prerequisites)
     - [Installation](#installation)
       - [Docker](#docker)
       - [Manual](#manual)
-    - [Tests](#tests)
+    - [Tests](#tests--quality-assurance)
   - [Playground](https://sinkaroid.github.io/lustpress)
     - [Routing](#playground)
     - [Status response](#status-response)
   - [Ph Challenge Solver](#pornhub-js-challenge-solver)
-  - [CLosing remarks](https://github.com/sinkaroid/lustpress/blob/master/CLOSING_REMARKS.md)
-    - [Alternative links](https://github.com/sinkaroid/lustpress/blob/master/CLOSING_REMARKS.md#alternative-links)
-  - [Pronunciation](#Pronunciation)
+    - [Proxy Support](#proxy-support)
+      - [Paid Residential](#paid-residential--isp-proxy-providers)
+      - [Free / Zero-Budget](#free--zero-budget-alternatives)
+  - [Pronunciation](#pronunciation)
   - [Discontinued playground](#frequently-asked-questions)
   - [Legal](#legal)
   - [Microservices](#microservices)
@@ -54,7 +55,7 @@ The current state of the service is **free to use**, meaning anonymous usage is 
 ## The solution
 
 Don't make it long, make it short. All processed through single rest endpoint bindings
-<a href="https://sinkaroid.github.io/lustpress"><img src="resources/project/images/coverage.png" width="800"></a>
+<a href="https://sinkaroid.github.io/lustpress"><img src="resources/project/images/coverage.webp" width="800"></a>
 
 ## Features
 
@@ -96,6 +97,9 @@ To handle several requests, You also need [Redis](https://redis.io/) for persist
 Rename `.env.schema` to `.env` and fill the value with your own
 
 ```bash
+# Enable or disable the GraphQL endpoint (/graphql). Set to true to enable.
+LUSTPRESS_GRAPHQL = true
+
 # default port
 PORT = 3000
 
@@ -106,7 +110,10 @@ REDIS_URL = redis://default:somenicepassword@redis-666.c10.us-east-6-6.ec666.clo
 EXPIRE_CACHE = 1
 
 # you must identify your origin, if not set it will use default
-USER_AGENT = "lustpress/9.1.0 rustc/1.96.0"
+USER_AGENT = "lustpress/9.1.11 rustc/1.96.0"
+
+# optional: upstream proxy URL (http://, https://, socks5://, socks5h://)
+PROXY_URL = http://some_nice_user:some_nice_password@proxy-666.example.com:45050
 
 # debug log default is false
 ENABLE_DEBUG_LOG = false
@@ -117,17 +124,48 @@ ENABLE_DEBUG_LOG = false
     docker pull ghcr.io/sinkaroid/lustpress:latest
     docker run -p 3000:3000 -d ghcr.io/sinkaroid/lustpress:latest
 
-### Docker (adjust your own)
+### Docker or Podman
 
 ```bash
 docker run -d \
   --name=lustpress \
+  --restart unless-stopped \
   -p 3028:3000 \
   -e LUSTPRESS_GRAPHQL=true \
   -e REDIS_URL='redis://default:somenicepassword@redis-666.c10.us-east-6-6.ec666.cloud.redislabs.com:1337' \
   -e EXPIRE_CACHE='1' \
-  -e USER_AGENT='lustpress/9.1.0 rustc/1.96.0' \
+  -e USER_AGENT='lustpress/9.1.11 rustc/1.96.0' \
   -e ENABLE_DEBUG_LOG=false \
+  ghcr.io/sinkaroid/lustpress:latest
+```
+
+> Optional upstream proxy: pass `-e PROXY_URL='http://user:pass@host:port'` (or `socks5h://...`) to route all upstream requests through a residential/ISP proxy.
+
+#### With tuning (Adjust your demand)
+
+> [!IMPORTANT]
+>
+> Optional low-memory tuning flags (omitted by default so Tokio, glibc, THP, and cache keep native defaults, and proxy see [.env.schema](./.env.schema))
+
+```bash
+docker run -d \
+  --name=lustpress \
+  --restart unless-stopped \
+  -p 3028:3000 \
+  -e LUSTPRESS_GRAPHQL=true \
+  -e REDIS_URL='redis://default:somenicepassword@redis-666.c10.us-east-6-6.ec666.cloud.redislabs.com:1337' \
+  -e EXPIRE_CACHE='1' \
+  -e USER_AGENT='lustpress/9.1.11 rustc/1.96.0' \
+  -e ENABLE_DEBUG_LOG=false \
+  -e TOKIO_WORKER_THREADS='2' \
+  -e MALLOC_ARENA_MAX='2' \
+  -e MALLOC_MMAP_THRESHOLD_='131072' \
+  -e MALLOC_TRIM_THRESHOLD_='131072' \
+  -e MALLOC_TOP_PAD_='65536' \
+  -e MALLOC_TRIM='true' \
+  -e DISABLE_THP='true' \
+  -e CACHE_COMPRESS='true' \
+  -e PROXY_URL='http://some_nice_user:some_nice_password@proxy-666.example.com:45050' \
   ghcr.io/sinkaroid/lustpress:latest
 ```
 
@@ -141,6 +179,76 @@ docker run -d \
   - `cargo build-release`
 - Run production server
   - `cargo prod`
+
+## Pornhub JS Challenge Solver
+
+Pornhub serves a JavaScript challenge page to detect automated requests. Instead of relying on a headless browser (Playwright/Puppeteer), Lustpress solves this natively with zero external dependencies.
+
+**How it works:**
+
+- Fetch the index page and capture initial session cookies
+- Detect the `leastFactor` math challenge in the response HTML
+- Parse obfuscated variables (`p`, `s`) and conditional bitwise operations
+- Compute the correct `KEY` cookie value
+- Verify the solved cookie against the index
+- Cache and reuse cookies for subsequent requests, auto-refresh on expiry
+
+This approach runs in **< 1ms** compared to 5-10s with a headless browser, uses virtually no memory, and is fully **Docker-friendly** — no Chromium installation required.
+
+The solver logic lives in [`src/fetch.rs`](src/fetch.rs). If Pornhub changes its obfuscation pattern, update the solver logic in that file.
+
+### Proxy Support
+
+> [!TIP]
+>
+> Upstream sites such as PornHub frequently block, rate-limit, or challenge datacenter and local ISP IPs. `PROXY_URL` is **optional** — omit it for direct connections, or set it to route all upstream traffic through a residential/ISP proxy without running a host-wide VPN.
+
+- **Protocol-agnostic single URL**: Supports `http://`, `https://`, `socks5://`, and `socks5h://` (recommended when local ISP DNS blocks target domains, since `socks5h` resolves DNS on the proxy side).
+- **Flexible addressing & auth**: Works with IP addresses or hostnames, with or without `username:password@` credentials.
+- **Credential masking**: Startup logs automatically redact embedded passwords (`http://user:*****@host:port`).
+- **Built-in exit verification**: All scraper requests and the `GET /` location check (`ipwho.is`) route through the proxy, so `server` in `GET /` reflects the proxy's exit location.
+- **Timeouts**: If a residential proxy has higher handshake latency, you can tune `UPSTREAM_CONNECT_TIMEOUT_SECS` (default `5`) and `UPSTREAM_TIMEOUT_SECS` (default `15`).
+
+```env
+# HTTP / HTTPS proxy
+PROXY_URL = http://some_nice_user:some_nice_password@proxy-666.example.com:45050
+
+# SOCKS5 with remote DNS resolution
+PROXY_URL = socks5h://some_nice_user:some_nice_password@proxy-666.example.com:45050
+```
+
+#### Paid Residential / ISP Proxy Providers
+
+For production stability against strict anti-bot targets (like PornHub), **Static Residential / ISP** proxies are recommended over standard datacenter plans because they carry clean ISP ASN reputation and a persistent IP:
+
+- **Proxy-Cheap** (<https://proxy-cheap.com>) — Menu **Static Residential / ISP Proxies**; dedicated/premium ISP plans include unlimited bandwidth with 7-day and monthly options (supports HTTP and SOCKS5).
+- **IPRoyal** (<https://iproyal.com>) — Menu **ISP Proxies**; supports 1-day or monthly dedicated ISP plans (100 GB allowance per 30-day cycle on standard ISP plans).
+- **Webshare** (<https://www.webshare.io>) — Menu **Static Residential** (avoid Datacenter plans for strict sites); billed per IP/month with unmetered bandwidth.
+- **Decodo** (<https://decodo.com>, formerly Smartproxy) — Menu **ISP Proxies**; dedicated static ISP IPs with US targeting.
+
+#### Free / Zero-Budget Alternatives
+
+If you just want to bypass local ISP blocks or test without paying for an ISP proxy, any local/free SOCKS5 or HTTP endpoint works with `PROXY_URL`:
+
+- **Cloudflare WARP (Proxy Mode)** — Completely free and fast. Spin up a local SOCKS5 listener on `127.0.0.1:40000` without taking over host networking:
+  ```bash
+  warp-cli --accept-tos registration new
+  warp-cli mode proxy
+  warp-cli proxy port 40000
+  warp-cli connect
+  ```
+  Then set `PROXY_URL = socks5h://127.0.0.1:40000`. _(Great for bypassing ISP censorship; note that WARP uses Cloudflare ASNs rather than residential IPs, so some strict targets may still challenge it.)_
+- **Webshare Free Plan** (<https://www.webshare.io>) — Permanent free tier offering **10 shared datacenter proxies and 1 GB/month** (HTTP & SOCKS5, no credit card required). Good for light testing, though shared datacenter IPs face more blocks and 1 GB runs out quickly under heavy scraping.
+- **Tor Local Proxy** — Free and open-source (`sudo apt install tor`, or run a Tor proxy container) exposing `127.0.0.1:9050`:
+  ```env
+  PROXY_URL = socks5h://127.0.0.1:9050
+  ```
+  _(Higher latency and exit nodes may occasionally trigger anti-bot challenges.)_
+- **SSH Dynamic Tunnel (`ssh -D`)** — If you already have a free-tier VPS or remote machine in an unblocked region, forward a local SOCKS5 port with zero extra software:
+  ```bash
+  ssh -N -D 1080 user@your-remote-host
+  ```
+  Then set `PROXY_URL = socks5h://127.0.0.1:1080`.
 
 ## Tests & Quality Assurance
 
@@ -342,9 +450,9 @@ The missing piece of xvideos.com - https://sinkaroid.github.io/lustpress/#api-xv
   - <u>sort parameters on search</u>
     - TBD
   - Example
-    - http://localhost:3000/xvideos/get?id=video.ooiihap0e4f/makima_office
+    - http://localhost:3000/xvideos/get?id=video.olpkhivb703/chizuru_mizuhara_ntr_cheating_sex_anime_hentai_animation
     - http://localhost:3000/xvideos/search?key=hentai&page=2
-    - http://localhost:3000/xvideos/related?id=video.ooiihap0e4f/makima_office
+    - http://localhost:3000/xvideos/related?id=video.olpkhivb703/chizuru_mizuhara_ntr_cheating_sex_anime_hentai_animation
     - http://localhost:3000/xvideos/random
 
 ### Xhamster
@@ -389,7 +497,7 @@ https://sinkaroid.github.io/lustpress/#api-eporner
   - <u>sort parameters on search</u>
     - TBD
   - Example
-    - http://localhost:3000/eporner/get?id=ibvqvezXzcs
+    - http://localhost:3000/eporner/get?id=QA9SDiaykxh
     - http://localhost:3000/eporner/search?key=makima&page=2
     - http://localhost:3000/eporner/related?id=GPOFlSQLukS
     - http://localhost:3000/eporner/random
@@ -416,23 +524,6 @@ https://sinkaroid.github.io/lustpress/#api-txxx
     HTTP/1.1 200 OK
     HTTP/1.1 400 Bad Request
     HTTP/1.1 500 Fail to get data
-
-## Pornhub JS Challenge Solver
-
-Pornhub serves a JavaScript challenge page to detect automated requests. Instead of relying on a headless browser (Playwright/Puppeteer), Lustpress solves this natively with zero external dependencies.
-
-**How it works:**
-
-- Fetch the index page and capture initial session cookies
-- Detect the `leastFactor` math challenge in the response HTML
-- Parse obfuscated variables (`p`, `s`) and conditional bitwise operations
-- Compute the correct `KEY` cookie value
-- Verify the solved cookie against the index
-- Cache and reuse cookies for subsequent requests, auto-refresh on expiry
-
-This approach runs in **< 1ms** compared to 5-10s with a headless browser, uses virtually no memory, and is fully **Docker-friendly** — no Chromium installation required.
-
-The solver logic lives in [`src/fetch.rs`](src/fetch.rs). If Pornhub changes its obfuscation pattern, update the solver logic in that file.
 
 ## Frequently asked questions
 

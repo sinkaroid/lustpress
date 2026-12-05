@@ -349,3 +349,109 @@ pub fn parse_txxx_random(bytes: &[u8], source_url: &str) -> Result<serde_json::V
         "source": source_url,
     }))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    const TXXX_GET_JSON: &str = r#"{
+        "video": {
+            "video_id": "5309183",
+            "dir": "femboy2",
+            "title": "Femboy",
+            "post_date": "2018-03-21 21:48:41",
+            "duration": "9:35",
+            "thumb": "https://tn.txxx.tube/contents/videos_screenshots/5309000/5309183/288x162/2.jpg",
+            "thumbsrc": "https://tn.txxx.tube/contents/videos_screenshots/5309000/5309183/preview.jpg",
+            "statistics": {"viewed": "7449", "rating": "4.0476", "likes": 16, "dislikes": 5},
+            "channel": {"title": "FULL VIDEO"},
+            "categories": {"530": {"title": "Doggystyle"}},
+            "models_suggested": []
+        }
+    }"#;
+
+    const TXXX_SEARCH_JSON: &str = r#"{
+        "total_count": "48",
+        "pages": 1,
+        "videos": [{
+            "video_id": "6709960",
+            "title": "junior femboy teasing",
+            "dir": "junior-femboy-teasing",
+            "duration": "03:30",
+            "video_viewed": "3584",
+            "rating": "4.5000",
+            "post_date": "2018-09-04 09:23:59",
+            "likes": 8,
+            "dislikes": 0,
+            "scr": "https://tn.txxx.tube/contents/videos_screenshots/6709000/6709960/288x162/1.jpg",
+            "categories": "Amateur,Masturbation,Small Tits,Teens (18+)"
+        }]
+    }"#;
+
+    const TXXX_RELATED_JSON: &str = r#"{
+        "total_count": "190902",
+        "videos": [{
+            "video_id": "20916759",
+            "title": "My husband is a femboy cuck",
+            "dir": "my-husband-is-a-femboy-cuck",
+            "duration": "05:03",
+            "video_viewed": "770",
+            "rating": "5",
+            "display_name": "Adult Prime Videos",
+            "scr": "https://tn.txxx.tube/contents/videos_screenshots/20916000/20916759/288x162/1.jpg"
+        }]
+    }"#;
+
+    const TXXX_RANDOM_JSON: &str = r#"{
+        "total_count": "3793141",
+        "pages": 63220,
+        "videos": [{
+            "video_id": "21876495",
+            "title": "369-ana-cocoon-whato-sfs",
+            "dir": "369-ana-cocoon-whato-sfs",
+            "duration": "36:30",
+            "video_viewed": "127983",
+            "rating": "3.7895",
+            "post_date": "2026-11-29 03:48:29",
+            "likes": 152,
+            "dislikes": 0,
+            "scr": "https://tn.txxx.tube/contents/videos_screenshots/21876000/21876495/288x162/1.jpg",
+            "categories": "Cuckold,HD,JAV Censored"
+        }]
+    }"#;
+
+    #[test]
+    fn test_parse_txxx_get_real_payload() {
+        let res = parse_txxx_get(TXXX_GET_JSON.as_bytes()).expect("TXXX get should pass");
+        assert_eq!(res.data.id, "5309183");
+        assert_eq!(res.data.title, "Femboy");
+        assert_eq!(res.data.duration, "9:35");
+        assert_eq!(res.data.views, "7449");
+        assert_eq!(res.data.channel.as_deref(), Some("FULL VIDEO"));
+        assert_eq!(res.data.tags, vec!["Doggystyle"]);
+        assert_eq!(res.source, "https://txxx.com/videos/5309183/femboy2/");
+    }
+
+    #[test]
+    fn test_parse_txxx_search_related_random_real_payloads() {
+        let search = parse_txxx_search(TXXX_SEARCH_JSON.as_bytes(), 1).expect("TXXX search");
+        assert_eq!(search["total_count"], "48");
+        assert_eq!(search["data"][0]["video_id"], "6709960");
+        assert_eq!(search["data"][0]["title"], "junior femboy teasing");
+
+        let rel =
+            parse_txxx_related(TXXX_RELATED_JSON.as_bytes(), "5309183", 1).expect("TXXX related");
+        assert_eq!(rel["total_count"], "190902");
+        assert_eq!(rel["data"][0]["id"], "20916759");
+        assert_eq!(rel["data"][0]["uploader"], "Adult Prime Videos");
+
+        let rnd = parse_txxx_random(
+            TXXX_RANDOM_JSON.as_bytes(),
+            "https://txxx.com/api/json/videos2/14400/str/most-popular/60/..1.all..day.json",
+        )
+        .expect("TXXX random");
+        assert_eq!(rnd["data"]["video_id"], "21876495");
+        assert_eq!(rnd["data"]["title"], "369-ana-cocoon-whato-sfs");
+    }
+}

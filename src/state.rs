@@ -1,10 +1,12 @@
 use crate::cache::CacheService;
 use crate::config::Config;
 use crate::fetch::FetchService;
+use crate::util::sanitize_url_credentials;
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
+use tracing::info;
 
 #[derive(Serialize, Clone)]
 pub struct GeoServerInfo {
@@ -28,6 +30,7 @@ impl AppState {
             config.cache_max_bytes,
             config.expire_cache_hours,
             config.redis_url.as_deref(),
+            config.cache_compress,
         )?;
 
         let mut headers = reqwest::header::HeaderMap::new();
@@ -37,7 +40,7 @@ impl AppState {
                 .map_err(|e| e.to_string())?,
         );
 
-        let http_client = reqwest::Client::builder()
+        let mut client_builder = reqwest::Client::builder()
             .default_headers(headers)
             .connect_timeout(Duration::from_secs(config.upstream_connect_timeout_secs))
             .timeout(Duration::from_secs(config.upstream_timeout_secs))
@@ -46,7 +49,19 @@ impl AppState {
             .pool_idle_timeout(Duration::from_secs(90))
             .tcp_keepalive(Duration::from_secs(60))
             .gzip(true)
-            .deflate(true)
+            .deflate(true);
+
+        if let Some(ref proxy_url) = config.proxy_url {
+            let proxy =
+                reqwest::Proxy::all(proxy_url).map_err(|e| format!("Invalid PROXY_URL: {e}"))?;
+            client_builder = client_builder.proxy(proxy);
+            info!(
+                "Upstream proxy enabled: {}",
+                sanitize_url_credentials(proxy_url, "proxy://[redacted]")
+            );
+        }
+
+        let http_client = client_builder
             .build()
             .map_err(|e| format!("Failed to initialize reqwest client: {e}"))?;
 
@@ -75,7 +90,7 @@ impl AppState {
             .fetch
             .client()
             .get("https://ipwho.is/")
-            .timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(5))
             .send()
             .await
         {

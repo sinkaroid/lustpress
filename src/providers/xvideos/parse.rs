@@ -1,6 +1,6 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
-use crate::util::{second_to_minute, static_selector};
+use crate::util::{second_to_minute, slice_before_footer, static_selector};
 use regex::Regex;
 use scraper::{Html, Selector};
 use serde::Deserialize;
@@ -79,11 +79,7 @@ pub struct XvideosRelatedRaw {
 
 pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
-    let end_pos = html_str
-        .find("<footer")
-        .or_else(|| html_str.find("id=\"footer\""))
-        .unwrap_or(html_str.len());
-    let document = Html::parse_document(&html_str[..end_pos]);
+    let document = Html::parse_document(slice_before_footer(&html_str));
 
     let link = document
         .select(&SEL_OG_URL)
@@ -223,14 +219,7 @@ pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
     })
 }
 
-pub fn parse_xvideos_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
-    let html_str = String::from_utf8_lossy(body);
-    let end_pos = html_str
-        .find("<footer")
-        .or_else(|| html_str.find("id=\"footer\""))
-        .unwrap_or(html_str.len());
-    let document = Html::parse_document(&html_str[..end_pos]);
-
+fn extract_xvideos_search_items(document: &Html) -> Vec<SearchItem> {
     // Extract thumb-under titles & durations
     let mut titles_durations = Vec::new();
     for el in document.select(&SEL_SEARCH_THUMB_UNDER) {
@@ -298,6 +287,22 @@ pub fn parse_xvideos_search(body: &[u8], url: &str) -> Result<SearchResponse, Ap
         });
     }
 
+    items
+}
+
+pub fn parse_xvideos_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
+    let html_str = String::from_utf8_lossy(body);
+    let sliced = slice_before_footer(&html_str);
+    let mut items = {
+        let document = Html::parse_document(sliced);
+        extract_xvideos_search_items(&document)
+    };
+
+    if items.is_empty() && sliced.len() < html_str.len() {
+        let full_doc = Html::parse_document(&html_str);
+        items = extract_xvideos_search_items(&full_doc);
+    }
+
     if items.is_empty() {
         return Err(AppError::Scraper("No result found".to_string()));
     }
@@ -355,4 +360,120 @@ pub fn parse_xvideos_related(body: &[u8], url: &str) -> Result<SearchResponse, A
         data: items,
         source: url.to_string(),
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::util::slice_before_footer;
+
+    const XVIDEOS_GET_HTML: &str = r##"<!DOCTYPE html>
+<html>
+<head>
+    <meta property="og:title" content="Chizuru Mizuhara ntr cheating sex &vert; Anime hentai animation" />
+    <meta property="og:url" content="https://www.xvideos.com/video.olpkhivb703/chizuru_mizuhara_ntr_cheating_sex_anime_hentai_animation" />
+    <meta property="og:duration" content="192" />
+    <meta property="og:image" content="https://thumb-cdn77.xvideos-cdn.com/99a9dc16-3e19-4c51-b5c4-2509755606aa/6/xv_19_t.jpg" />
+    <script type="application/ld+json">
+    {"@context":"https://schema.org","@type":"VideoObject","uploadDate":"2026-11-28T02:37:47+00:00"}
+    </script>
+</head>
+<body>
+    <div id="v-views"><strong class="mobile-hide">674,201</strong></div>
+    <span class="rating-total-txt">82%</span>
+    <span class="rating-good-nbr">959</span>
+    <span class="rating-bad-nbr">212</span>
+    <input id="copy-video-embed" type="text" readonly value="&lt;iframe src=&quot;https://www.xvideos.com/embedframe/olpkhivb703&quot;&gt;&lt;/iframe&gt;" />
+    <a href="/tags/hentai" class="is-keyword btn btn-default">hentai</a>
+    <a href="/tags/anime" class="is-keyword btn btn-default">anime</a>
+    <li class="model"><a href="/models/chizuru-hentai">Chizuru</a></li>
+    <script>
+        html5player.setVideoUrlHigh('https://mp4-gcore.xvideos-cdn.com/99a9dc16-3e19-4c51-b5c4-2509755606aa/6/mp4_sd.mp4?secure=6WbQKkPX7uzqatWeH2T43w==,1796514126');
+        html5player.setThumbUrl169('https://thumb-cdn77.xvideos-cdn.com/99a9dc16-3e19-4c51-b5c4-2509755606aa/6/xv_19_p.avif');
+        html5player.setThumbSlideBig('https://thumb-cdn77.xvideos-cdn.com/99a9dc16-3e19-4c51-b5c4-2509755606aa/6/mozaique_full.jpg');
+        var video_related=[{"id":92746999,"u":"\/video.olmkufm929a\/monika_yandere_domination_anime_hentai_animation_doki_doki_literature_club_parody","i":"https:\/\/thumb-cdn77.xvideos-cdn.com\/06f9fb98-fdc6-43b1-9398-092554b3e4ff\/6\/xv_19_t.jpg","t":"Monika yandere domination","d":"5min","r":"91%","n":"120k"}];
+    </script>
+    <div id="footer"><footer><a href="https://info.xvideos.net/cpp">Make money with XVIDEOS</a></footer></div>
+</body>
+</html>"##;
+
+    const XVIDEOS_SEARCH_HTML: &str = r##"<!DOCTYPE html>
+<html><body>
+<div class="mozaique cust-nb-cols">
+    <div id="video_olpkhivb703" data-id="92680489" class="frame-block thumb-block">
+        <div class="thumb-inside"><div class="thumb">
+            <a href="/video.olpkhivb703/chizuru_mizuhara_ntr_cheating_sex_anime_hentai_animation">
+                <img src="https://assets-cdn77.xvideos-cdn.com/img/lightbox/lightbox-blank.gif" data-src="https://thumb-cdn77.xvideos-cdn.com/99a9dc16-3e19-4c51-b5c4-2509755606aa/6/xv_19_t.jpg" data-videoid="92680489" />
+            </a>
+        </div></div>
+        <div class="thumb-under">
+            <p class="title"><a href="/video.olpkhivb703/chizuru_mizuhara_ntr_cheating_sex_anime_hentai_animation" title="Chizuru Mizuhara ntr cheating sex | Anime hentai animation">Chizuru Mizuhara</a></p>
+            <span class="duration">3min</span>
+        </div>
+    </div>
+</div>
+<div id="footer"><footer><a href="https://info.xvideos.net/cpp">Make money with XVIDEOS</a></footer></div>
+</body></html>"##;
+
+    #[test]
+    fn test_parse_xvideos_get_dual_invariants() {
+        let pruned = slice_before_footer(XVIDEOS_GET_HTML);
+        assert!(pruned.contains("video.olpkhivb703"));
+        assert!(
+            !pruned.contains("Make money with XVIDEOS"),
+            "Footer must be severed"
+        );
+
+        let res = parse_xvideos_get(XVIDEOS_GET_HTML.as_bytes()).expect("XVideos get should pass");
+        assert_eq!(
+            res.data.id,
+            "video.olpkhivb703/chizuru_mizuhara_ntr_cheating_sex_anime_hentai_animation"
+        );
+        assert_eq!(res.data.duration, "3min, 12sec");
+        assert_eq!(res.data.views, "674,201");
+        assert_eq!(res.data.upvoted.as_deref(), Some("959"));
+        assert_eq!(res.data.downvoted.as_deref(), Some("212"));
+        assert_eq!(res.data.tags, vec!["hentai", "anime"]);
+        assert_eq!(res.data.models, vec!["chizuru-hentai"]);
+        assert_eq!(
+            res.assets[0],
+            "https://www.xvideos.com/embedframe/olpkhivb703"
+        );
+    }
+
+    #[test]
+    fn test_parse_xvideos_search_related_and_fallback() {
+        let url = "https://www.xvideos.com/?k=hentai";
+        let pruned = slice_before_footer(XVIDEOS_SEARCH_HTML);
+        assert!(!pruned.contains("Make money with XVIDEOS"));
+
+        let res = parse_xvideos_search(XVIDEOS_SEARCH_HTML.as_bytes(), url)
+            .expect("XVideos search should pass");
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(
+            res.data[0].id,
+            "/video.olpkhivb703/chizuru_mizuhara_ntr_cheating_sex_anime_hentai_animation"
+        );
+        assert_eq!(
+            res.data[0].video.as_deref(),
+            Some("https://www.xvideos.com/embedframe/92680489")
+        );
+
+        let premature = format!("<!-- <footer marker before cards -->\n{XVIDEOS_SEARCH_HTML}");
+        let recovered = parse_xvideos_search(premature.as_bytes(), url)
+            .expect("Adaptive fallback must recover cards after premature <footer");
+        assert_eq!(recovered.data.len(), 1);
+
+        let rel = parse_xvideos_related(
+            XVIDEOS_GET_HTML.as_bytes(),
+            "https://www.xvideos.com/video.olpkhivb703/chizuru_mizuhara",
+        )
+        .expect("XVideos related JSON should pass");
+        assert_eq!(rel.data.len(), 1);
+        assert_eq!(
+            rel.data[0].id,
+            "video.olmkufm929a/monika_yandere_domination_anime_hentai_animation_doki_doki_literature_club_parody"
+        );
+    }
 }

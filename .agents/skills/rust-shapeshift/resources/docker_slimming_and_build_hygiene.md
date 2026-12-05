@@ -94,9 +94,23 @@ WORKDIR /app
 COPY --from=builder /usr/src/app/target/release/app_binary /app/app_binary
 
 # CRITICAL RUNTIME CONFIGURATION:
-# 1. Bounded glibc arenas to eliminate multi-threaded RSS fragmentation
+# 1. Baseline Mandatory: Bounded glibc arenas to eliminate multi-threaded RSS fragmentation
 ENV MALLOC_ARENA_MAX=2
 ENV PORT=3000
+
+# --------------------------------------------------------
+# OPTIONAL SITUATIONAL KNOBS (NON-MANDATORY):
+# (See resources/memory_allocator_tuning.md for detailed trade-offs)
+# --------------------------------------------------------
+# Clamp Tokio runtime to match container CPU quotas:
+# ENV TOKIO_WORKER_THREADS=2
+#
+# Direct kernel munmap for large buffers >= 128KB (note trailing underscore):
+# ENV MALLOC_MMAP_THRESHOLD_=131072
+#
+# Aggressive auto-trim for heap top (note trailing underscores):
+# ENV MALLOC_TRIM_THRESHOLD_=65536
+# ENV MALLOC_TOP_PAD_=65536
 
 EXPOSE 3000
 
@@ -113,3 +127,12 @@ CMD ["/app/app_binary"]
 | **2. Clean APT Package Lists** | `rm -rf /var/lib/apt/lists/*` on every `apt-get` layer | Saves 30MB–50MB of cached package metadata in image layers. |
 | **3. Avoid Recommended Packages** | `--no-install-recommends` on `apt-get install` | Prevents Debian from pulling in hundreds of megabytes of documentation, man pages, and optional daemons. |
 | **4. Strict Codename Pairing** | `rust:1.xx-slim-bookworm` ➔ `debian:bookworm-slim` | Guarantees identical glibc 2.36 dynamic ABI without missing symbols or version mismatch crashes. |
+
+---
+
+## 4. Allocator & Concurrency Knobs: Baseline vs Non-Mandatory Tuning
+
+> [!NOTE]
+> **Tuning Discipline: Never Blindly Add Every Variable**
+> - **Mandatory Baseline**: `ENV MALLOC_ARENA_MAX=2` should be present in virtually every containerized multi-threaded Rust service targeting Linux glibc to avoid 8x arena fragmentation.
+> - **Non-Mandatory Situational Knobs**: `MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`, `MALLOC_TOP_PAD_`, and `TOKIO_WORKER_THREADS` are **optional**. They represent conscious trade-offs between physical RSS reduction and kernel syscall overhead (`mmap`/`munmap`/`sbrk`). Consult [`memory_allocator_tuning.md`](memory_allocator_tuning.md) before enabling them.
