@@ -55,7 +55,7 @@ The current state of the service is **free to use**, meaning anonymous usage is 
 ## The solution
 
 Don't make it long, make it short. All processed through single rest endpoint bindings
-<a href="https://sinkaroid.github.io/lustpress"><img src="resources/project/images/coverage.png" width="800"></a>
+<a href="https://sinkaroid.github.io/lustpress"><img src="resources/project/images/coverage.webp" width="800"></a>
 
 ## Features
 
