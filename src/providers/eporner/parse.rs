@@ -244,60 +244,82 @@ mod tests {
 
     #[test]
     fn test_parse_eporner_get_valid() {
-        let mock_json = r#"{
-            "id": "pPAyWiJwOFY",
-            "title": "Sample Cosplay Video",
-            "keywords": "cosplay, anime, lingerie",
-            "views": 1500,
-            "rate": "4.85",
-            "url": "https://www.eporner.com/video-pPAyWiJwOFY/sample/",
-            "added": "2026-10-31 16:57:58",
-            "length_sec": 152,
-            "length_min": "2:32",
-            "embed": "https://www.eporner.com/embed/pPAyWiJwOFY/",
+        let live_json = r#"{
+            "id": "QA9SDiaykxh",
+            "title": "Makima's Sweet Blowjob And Her Tasty Cum",
+            "keywords": "anal, big ass, big tits, blowjob, cosplay, cumshot",
+            "views": 1991,
+            "rate": "4.72",
+            "url": "https://www.eporner.com/video-QA9SDiaykxh/makima-s-sweet-blowjob-and-her-tasty-cum/",
+            "added": "2026-11-29 11:33:59",
+            "length_sec": 1026,
+            "length_min": "17:06",
+            "embed": "https://www.eporner.com/embed/QA9SDiaykxh/",
             "default_thumb": {
                 "size": "medium",
-                "src": "https://static.eporner.com/thumb.jpg"
+                "width": 427,
+                "height": 240,
+                "src": "https://static-ca-cdn.eporner.com/thumbs/static4/1/19/191/19122946/15_240.jpg"
             }
         }"#;
 
-        let res = parse_eporner_get(mock_json.as_bytes(), "https://example.com").unwrap();
-        assert_eq!(res.data.id, "video-pPAyWiJwOFY");
-        assert_eq!(res.data.title, "Sample Cosplay Video");
-        assert_eq!(res.data.views, "1500");
-        assert_eq!(res.data.rating.as_deref(), Some("97.00"));
+        let res = parse_eporner_get(
+            live_json.as_bytes(),
+            "https://www.eporner.com/api/v2/video/id/?id=QA9SDiaykxh&format=json",
+        )
+        .unwrap();
+        assert_eq!(res.data.id, "video-QA9SDiaykxh");
+        assert_eq!(res.data.title, "Makima's Sweet Blowjob And Her Tasty Cum");
+        assert_eq!(res.data.views, "1991");
+        assert_eq!(res.data.duration, "17min, 6sec");
+        assert_eq!(res.data.rating.as_deref(), Some("94.40"));
         assert_eq!(res.data.upvoted.as_deref(), Some("0"));
         assert_eq!(res.data.downvoted.as_deref(), Some("0"));
-        assert_eq!(res.data.tags, vec!["cosplay", "anime", "lingerie"]);
-        assert_eq!(res.assets[0], "https://www.eporner.com/embed/pPAyWiJwOFY/");
+        assert!(res.data.tags.contains(&"cosplay".to_string()));
+        assert_eq!(res.assets[0], "https://www.eporner.com/embed/QA9SDiaykxh/");
     }
 
     #[test]
-    fn test_parse_eporner_search_valid() {
-        let mock_json = r#"{
-            "count": 1,
+    fn test_parse_eporner_search_and_related_valid() {
+        let live_json = r#"{
+            "count": 30,
+            "total_count": 111,
             "videos": [
                 {
-                    "id": "abc12345",
-                    "title": "Cosplay Action",
-                    "views": 25000,
-                    "rate": "5.00",
-                    "url": "https://www.eporner.com/video-abc12345/cosplay-action/",
-                    "length_min": "12:34",
-                    "embed": "https://www.eporner.com/embed/abc12345/",
+                    "id": "QA9SDiaykxh",
+                    "title": "Makima's Sweet Blowjob And Her Tasty Cum",
+                    "views": 1991,
+                    "rate": "4.72",
+                    "url": "https://www.eporner.com/video-QA9SDiaykxh/makima-s-sweet-blowjob-and-her-tasty-cum/",
+                    "length_min": "17:06",
+                    "embed": "https://www.eporner.com/embed/QA9SDiaykxh/",
                     "default_thumb": {
-                        "src": "https://static.eporner.com/thumb.jpg"
+                        "src": "https://static-ca-cdn.eporner.com/thumbs/static4/1/19/191/19122946/15_240.jpg"
                     }
                 }
             ]
         }"#;
 
-        let res = parse_eporner_search(mock_json.as_bytes(), "https://example.com").unwrap();
+        let res = parse_eporner_search(
+            live_json.as_bytes(),
+            "https://www.eporner.com/search/makima/",
+        )
+        .unwrap();
         assert_eq!(res.data.len(), 1);
-        assert_eq!(res.data[0].id, "video-abc12345");
-        assert_eq!(res.data[0].title.as_deref(), Some("Cosplay Action"));
-        assert_eq!(res.data[0].rating.as_deref(), Some("100%"));
-        assert_eq!(res.data[0].views.as_deref(), Some("25000"));
+        assert_eq!(res.data[0].id, "video-QA9SDiaykxh");
+        assert_eq!(
+            res.data[0].title.as_deref(),
+            Some("Makima's Sweet Blowjob And Her Tasty Cum")
+        );
+        assert_eq!(res.data[0].rating.as_deref(), Some("94%"));
+        assert_eq!(res.data[0].views.as_deref(), Some("1991"));
+
+        let rel = parse_eporner_related(
+            live_json.as_bytes(),
+            "https://www.eporner.com/video-QA9SDiaykxh/",
+        )
+        .unwrap();
+        assert_eq!(rel.data.len(), 1);
     }
 
     #[test]

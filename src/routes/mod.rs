@@ -24,7 +24,7 @@ pub fn create_router(state: AppState) -> Router {
         router = router
             .route(
                 "/graphql",
-                get(crate::graphql::graphiql).post(crate::graphql::graphql_handler),
+                get(crate::graphql::graphql_get_handler).post(crate::graphql::graphql_handler),
             )
             .layer(axum::Extension(schema));
     }

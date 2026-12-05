@@ -450,9 +450,9 @@ The missing piece of xvideos.com - https://sinkaroid.github.io/lustpress/#api-xv
   - <u>sort parameters on search</u>
     - TBD
   - Example
-    - http://localhost:3000/xvideos/get?id=video.ooiihap0e4f/makima_office
+    - http://localhost:3000/xvideos/get?id=video.olpkhivb703/chizuru_mizuhara_ntr_cheating_sex_anime_hentai_animation
     - http://localhost:3000/xvideos/search?key=hentai&page=2
-    - http://localhost:3000/xvideos/related?id=video.ooiihap0e4f/makima_office
+    - http://localhost:3000/xvideos/related?id=video.olpkhivb703/chizuru_mizuhara_ntr_cheating_sex_anime_hentai_animation
     - http://localhost:3000/xvideos/random
 
 ### Xhamster
@@ -497,7 +497,7 @@ https://sinkaroid.github.io/lustpress/#api-eporner
   - <u>sort parameters on search</u>
     - TBD
   - Example
-    - http://localhost:3000/eporner/get?id=ibvqvezXzcs
+    - http://localhost:3000/eporner/get?id=QA9SDiaykxh
     - http://localhost:3000/eporner/search?key=makima&page=2
     - http://localhost:3000/eporner/related?id=GPOFlSQLukS
     - http://localhost:3000/eporner/random

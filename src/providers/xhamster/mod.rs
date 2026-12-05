@@ -18,6 +18,15 @@ pub struct SearchQuery {
     pub page: Option<String>,
 }
 
+pub fn build_xhamster_url(id: &str) -> String {
+    let clean_id = id.trim_start_matches('/');
+    if clean_id.starts_with("videos/") {
+        format!("https://xhamster.com/{clean_id}")
+    } else {
+        format!("https://xhamster.com/videos/{clean_id}")
+    }
+}
+
 pub async fn get_handler(
     State(state): State<AppState>,
     SafeQuery(query): SafeQuery<IdQuery>,
@@ -25,10 +34,7 @@ pub async fn get_handler(
     if !is_valid_id(&query.id) {
         return Err(AppError::Validation("Invalid video ID format".to_string()));
     }
-    let url = format!(
-        "https://xhamster.com/videos/{}",
-        query.id.trim_start_matches('/')
-    );
+    let url = build_xhamster_url(&query.id);
     let body = state.fetch.fetch_body(&url).await?;
     let res = parse::parse_xhamster_get(&body)?;
     Ok(Json(res))
@@ -64,12 +70,7 @@ pub async fn related_handler(
     if !is_valid_id(&query.id) {
         return Err(AppError::Validation("Invalid video ID format".to_string()));
     }
-    let clean_id = query.id.trim_start_matches('/');
-    let url = if clean_id.starts_with("videos/") {
-        format!("https://xhamster.com/{clean_id}")
-    } else {
-        format!("https://xhamster.com/videos/{clean_id}")
-    };
+    let url = build_xhamster_url(&query.id);
     let body = state.fetch.fetch_body(&url).await?;
     let res = parse::parse_xhamster_search(&body, &url)?;
     Ok(Json(res))
@@ -103,4 +104,25 @@ pub fn routes() -> Router<AppState> {
         .route("/search", get(search_handler))
         .route("/related", get(related_handler))
         .route("/random", get(random_handler))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_xhamster_url;
+
+    #[test]
+    fn test_build_xhamster_url() {
+        assert_eq!(
+            build_xhamster_url("spx-x-family-animation-xhonCAu"),
+            "https://xhamster.com/videos/spx-x-family-animation-xhonCAu"
+        );
+        assert_eq!(
+            build_xhamster_url("videos/spx-x-family-animation-xhonCAu"),
+            "https://xhamster.com/videos/spx-x-family-animation-xhonCAu"
+        );
+        assert_eq!(
+            build_xhamster_url("/videos/spx-x-family-animation-xhonCAu"),
+            "https://xhamster.com/videos/spx-x-family-animation-xhonCAu"
+        );
+    }
 }

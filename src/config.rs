@@ -55,7 +55,7 @@ impl Config {
         };
 
         let lustpress_graphql = match env::var("LUSTPRESS_GRAPHQL") {
-            Ok(val) => val.trim().to_lowercase() == "true",
+            Ok(val) => parse_bool_env(&val),
             Err(_) => false,
         };
 
@@ -229,11 +229,16 @@ mod tests {
     #[test]
     fn test_opt_in_tuning_flags() {
         temp_env::with_vars(
-            [("MALLOC_TRIM", Some("true")), ("CACHE_COMPRESS", Some("1"))],
+            [
+                ("MALLOC_TRIM", Some("true")),
+                ("CACHE_COMPRESS", Some("1")),
+                ("LUSTPRESS_GRAPHQL", Some("1")),
+            ],
             || {
                 let config = Config::from_env().unwrap();
                 assert!(config.malloc_trim);
                 assert!(config.cache_compress);
+                assert!(config.lustpress_graphql);
             },
         );
         assert!(parse_bool_env(" TRUE "));

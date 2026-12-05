@@ -18,7 +18,7 @@ pub struct SearchQuery {
     pub page: Option<String>,
 }
 
-fn build_xvideos_url(id: &str) -> String {
+pub fn build_xvideos_url(id: &str) -> String {
     let clean = id.trim_start_matches('/');
     if clean.starts_with("video") {
         format!("https://www.xvideos.com/{clean}")

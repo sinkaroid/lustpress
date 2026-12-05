@@ -1,6 +1,6 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
-use crate::util::static_selector;
+use crate::util::{slice_before_footer, static_selector};
 use regex::Regex;
 use scraper::{Html, Selector};
 use serde::Deserialize;
@@ -20,8 +20,9 @@ static SEL_SEARCH_LINKS: LazyLock<Selector> =
     LazyLock::new(|| static_selector("a.video-thumb__image-container"));
 static SEL_SEARCH_VIEWS: LazyLock<Selector> =
     LazyLock::new(|| static_selector("div.video-thumb-views"));
-static SEL_SEARCH_DURATION: LazyLock<Selector> =
-    LazyLock::new(|| static_selector("span[data-role='video-duration']"));
+static SEL_SEARCH_DURATION: LazyLock<Selector> = LazyLock::new(|| {
+    static_selector("span[data-role='video-duration'], div[data-role='video-duration']")
+});
 static SEL_SEARCH_IMG: LazyLock<Selector> = LazyLock::new(|| static_selector("img"));
 
 static RE_DURATION: LazyLock<Regex> =
@@ -71,11 +72,7 @@ pub struct XhamsterInitials {
 
 pub fn parse_xhamster_get(body: &[u8]) -> Result<VideoResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
-    let end_pos = html_str
-        .find("<footer")
-        .or_else(|| html_str.find("id=\"footer\""))
-        .unwrap_or(html_str.len());
-    let document = Html::parse_document(&html_str[..end_pos]);
+    let document = Html::parse_document(slice_before_footer(&html_str));
 
     let link = document
         .select(&SEL_CANONICAL)
@@ -249,16 +246,13 @@ fn extract_xhamster_search_items(document: &Html) -> Vec<SearchItem> {
 
 pub fn parse_xhamster_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
-    let end_pos = html_str
-        .find("<footer")
-        .or_else(|| html_str.find("id=\"footer\""))
-        .unwrap_or(html_str.len());
+    let sliced = slice_before_footer(&html_str);
     let mut items = {
-        let document = Html::parse_document(&html_str[..end_pos]);
+        let document = Html::parse_document(sliced);
         extract_xhamster_search_items(&document)
     };
 
-    if items.is_empty() && end_pos < html_str.len() {
+    if items.is_empty() && sliced.len() < html_str.len() {
         let full_doc = Html::parse_document(&html_str);
         items = extract_xhamster_search_items(&full_doc);
     }
@@ -272,4 +266,87 @@ pub fn parse_xhamster_search(body: &[u8], url: &str) -> Result<SearchResponse, A
         data: items,
         source: url.to_string(),
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::util::slice_before_footer;
+
+    const XHAMSTER_GET_HTML: &str = r##"<!DOCTYPE html>
+<html>
+<head>
+    <link rel="canonical" href="https://xhamster.com/videos/spx-x-family-animation-xhonCAu" />
+    <meta property="og:title" content="SPX X FAMILY Animation" />
+    <meta property="og:image" content="https://ic-vt-nss.cdnsolutions.media/a/ZmE4ZjNkZjBj/2560x1440.204.webp" />
+</head>
+<body>
+    <div class="entity-info-container__date" data-tooltip="2024-03-15 10:00:00">1 year ago</div>
+    <script id='initials-script'>window.initials={"duration":73,"views":1868129,"ratingComponent":{"ratingModel":{"entityID":27082799,"likes":3853,"dislikes":67,"value":98}},"videoTagsComponent":{"tags":[{"isTag":true,"isPornstar":false,"name":"Hentai"},{"isTag":false,"isPornstar":true,"name":"Sleezy404"}]}};</script>
+    <footer class="root-d16dd"><div class="widthWrap-d16dd">xHamster Footer Navigation</div></footer>
+</body>
+</html>"##;
+
+    const XHAMSTER_SEARCH_HTML: &str = r##"<!DOCTYPE html>
+<html><body>
+<div class="container-88a92 thumb-list__item video-thumb video-thumb--type-video" data-video-id="20204224">
+    <a class="video-thumb__image-container role-pop thumb-image-container" href="https://xhamster.com/videos/arab-jiness-sakheen-xhN7Mnd">
+        <img class="thumb-image-container__image" src="https://ic-vt-nss.cdnsolutions.media/a/thumb.webp" alt="arab jiness sakheen" />
+        <div data-role="video-duration"><div class="tiny-fda7e">01:51</div></div>
+    </a>
+    <div class="video-thumb-views">1.5M views</div>
+</div>
+<footer class="root-d16dd"><div class="widthWrap-d16dd">xHamster Footer Navigation</div></footer>
+</body></html>"##;
+
+    #[test]
+    fn test_parse_xhamster_get_initials_and_footer_slice() {
+        let pruned = slice_before_footer(XHAMSTER_GET_HTML);
+        assert!(pruned.contains("initials-script"));
+        assert!(!pruned.contains("xHamster Footer Navigation"));
+
+        let res =
+            parse_xhamster_get(XHAMSTER_GET_HTML.as_bytes()).expect("xHamster get should pass");
+        assert_eq!(res.data.id, "spx-x-family-animation-xhonCAu");
+        assert_eq!(res.data.title, "SPX X FAMILY Animation");
+        assert_eq!(res.data.duration, "73");
+        assert_eq!(res.data.views, "1868129");
+        assert_eq!(res.data.uploaded, "2024-03-15 10:00:00");
+        assert_eq!(res.data.rating.as_deref(), Some("98"));
+        assert_eq!(res.data.upvoted.as_deref(), Some("3853"));
+        assert_eq!(res.data.downvoted.as_deref(), Some("67"));
+        assert_eq!(res.data.tags, vec!["Hentai"]);
+        assert_eq!(res.data.models, vec!["Sleezy404"]);
+        assert_eq!(res.assets[0], "https://xhamster.com/embed/xhonCAu");
+    }
+
+    #[test]
+    fn test_parse_xhamster_search_fallback_and_challenge_error() {
+        let url = "https://xhamster.com/search/arab";
+        let pruned = slice_before_footer(XHAMSTER_SEARCH_HTML);
+        assert!(!pruned.contains("xHamster Footer Navigation"));
+
+        let res = parse_xhamster_search(XHAMSTER_SEARCH_HTML.as_bytes(), url)
+            .expect("xHamster search should pass");
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0].id, "arab-jiness-sakheen-xhN7Mnd");
+        assert_eq!(res.data[0].title.as_deref(), Some("arab jiness sakheen"));
+        assert_eq!(res.data[0].duration.as_deref(), Some("01:51"));
+        assert_eq!(res.data[0].views.as_deref(), Some("1.5M views"));
+        assert_eq!(
+            res.data[0].video.as_deref(),
+            Some("https://xhamster.com/embed/xhN7Mnd")
+        );
+
+        let premature = format!("<!-- <footer> before list -->\n{XHAMSTER_SEARCH_HTML}");
+        let recovered = parse_xhamster_search(premature.as_bytes(), url)
+            .expect("Adaptive fallback must recover xHamster items after premature <footer");
+        assert_eq!(recovered.data.len(), 1);
+
+        let challenge_html =
+            b"<html><head><title>Just a moment...</title></head><body>Enable JS</body></html>";
+        let err = parse_xhamster_search(challenge_html, url).unwrap_err();
+        assert!(matches!(err, AppError::Scraper(ref m) if m == "No result found"));
+    }
 }

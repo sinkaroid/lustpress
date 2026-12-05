@@ -1,6 +1,6 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
-use crate::util::{second_to_minute, static_selector};
+use crate::util::{second_to_minute, slice_before_footer, static_selector};
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
@@ -34,11 +34,7 @@ static SEL_SEARCH_VIEWS: LazyLock<Selector> = LazyLock::new(|| static_selector("
 
 pub fn parse_redtube_get(body: &[u8]) -> Result<VideoResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
-    let end_pos = html_str
-        .find("<footer")
-        .or_else(|| html_str.find("id=\"footer\""))
-        .unwrap_or(html_str.len());
-    let document = Html::parse_document(&html_str[..end_pos]);
+    let document = Html::parse_document(slice_before_footer(&html_str));
 
     let link = document
         .select(&SEL_CANONICAL)
@@ -216,16 +212,13 @@ fn extract_redtube_search_items(document: &Html) -> Vec<SearchItem> {
 
 pub fn parse_redtube_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
-    let end_pos = html_str
-        .find("<footer")
-        .or_else(|| html_str.find("id=\"footer\""))
-        .unwrap_or(html_str.len());
+    let sliced = slice_before_footer(&html_str);
     let mut items = {
-        let document = Html::parse_document(&html_str[..end_pos]);
+        let document = Html::parse_document(sliced);
         extract_redtube_search_items(&document)
     };
 
-    if items.is_empty() && end_pos < html_str.len() {
+    if items.is_empty() && sliced.len() < html_str.len() {
         let full_doc = Html::parse_document(&html_str);
         items = extract_redtube_search_items(&full_doc);
     }
@@ -239,4 +232,95 @@ pub fn parse_redtube_search(body: &[u8], url: &str) -> Result<SearchResponse, Ap
         data: items,
         source: url.to_string(),
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::util::slice_before_footer;
+
+    const REDTUBE_GET_HTML: &str = r##"<!DOCTYPE html>
+<html>
+<head>
+    <meta property="og:title" content="SPYxFamily Fucked Yor Forger with a big cock. Cosplay" />
+    <meta property="og:image" content="https://ei-ph.rdtcdn.com/videos/202207/30/412707821/original/16.jpg" />
+    <meta property="og:video:duration" content="318" />
+    <meta name="twitter:player" content="https://embed.redtube.com/?id=42763661" />
+    <link rel="canonical" href="https://www.redtube.com/42763661" />
+</head>
+<body>
+    <span class="video_view_count">2.1M Views</span>
+    <div class="rating_percent js_rating_percent" data-percent="87">87%</div>
+    <span class="video-infobox-date-added">Published on November 11, 2022</span>
+    <a class="item video_carousel_item video_carousel_category" href="/redtube/blowjob">Blowjob</a>
+    <a class="item video_carousel_item video_carousel_tag" href="/redtube/fetish">Fetish</a>
+    <div class="pornstar-name pornstarPopupWrapper"><a href="/pornstar/yor-cosplay">Yor Forger Cosplay</a></div>
+    <div id="footer_wrapper" class="tm_footer_wrapper"><div class="footer">Redtube Footer Bloat</div></div>
+</body>
+</html>"##;
+
+    const REDTUBE_SEARCH_HTML: &str = r##"<!DOCTYPE html>
+<html><body>
+<ul>
+<li id="tags_videos_240143801" class="videoblock_list tm_video_block" data-video-id="240143801">
+    <a class="video_link tm_video_link" href="/240143801">
+        <img alt="Sexy Chinese Babe" data-src="https://pix-cdn77.rdtcdn.com/c6371/videos/202606/10/51820595/thumb.jpg" />
+        <span class="duration">15:10</span>
+    </a>
+    <span class="video_count">33.8K</span>
+</li>
+</ul>
+<div id="footer_wrapper" class="tm_footer_wrapper">
+    <div id="footer-textcloud">Welcome to RedTube Footer Promo</div>
+    <a class="video_link" href="/103558001"><img alt="Footer Promo" data-src="https://pix-cdn77.rdtcdn.com/promo.jpg" /></a>
+</div>
+</body></html>"##;
+
+    #[test]
+    fn test_parse_redtube_get_dual_invariants() {
+        let pruned = slice_before_footer(REDTUBE_GET_HTML);
+        assert!(pruned.contains("42763661"));
+        assert!(
+            !pruned.contains("Redtube Footer Bloat"),
+            "#footer_wrapper must be severed"
+        );
+
+        let res = parse_redtube_get(REDTUBE_GET_HTML.as_bytes()).expect("RedTube get should pass");
+        assert_eq!(res.data.id, "42763661");
+        assert_eq!(
+            res.data.title,
+            "SPYxFamily Fucked Yor Forger with a big cock. Cosplay"
+        );
+        assert_eq!(res.data.duration, "5min, 18sec");
+        assert_eq!(res.data.views, "2.1M Views");
+        assert_eq!(res.data.rating.as_deref(), Some("87%"));
+        assert_eq!(res.data.uploaded, "November 11, 2022");
+        assert_eq!(res.data.tags, vec!["Blowjob", "Fetish"]);
+        assert_eq!(res.data.models, vec!["Yor Forger Cosplay"]);
+    }
+
+    #[test]
+    fn test_parse_redtube_search_sever_footer_promo_and_fallback() {
+        let url = "https://www.redtube.com/?search=asian";
+        let pruned = slice_before_footer(REDTUBE_SEARCH_HTML);
+        assert!(
+            !pruned.contains("Footer Promo"),
+            "Footer plw promo links must be severed"
+        );
+
+        let res = parse_redtube_search(REDTUBE_SEARCH_HTML.as_bytes(), url)
+            .expect("RedTube search should pass");
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0].id, "240143801");
+        assert_eq!(res.data[0].title.as_deref(), Some("Sexy Chinese Babe"));
+        assert_eq!(res.data[0].duration.as_deref(), Some("15:10"));
+        assert_eq!(res.data[0].views.as_deref(), Some("33.8K"));
+
+        let premature = format!("<!-- id=\"footer_wrapper\" comment -->\n{REDTUBE_SEARCH_HTML}");
+        assert!(!slice_before_footer(&premature).contains("240143801"));
+        let recovered = parse_redtube_search(premature.as_bytes(), url)
+            .expect("Adaptive fallback must recover items after premature footer marker");
+        assert!(recovered.data.iter().any(|item| item.id == "240143801"));
+    }
 }

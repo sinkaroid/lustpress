@@ -190,6 +190,11 @@ pub fn solve_ph_challenge(html: &str) -> Result<String, String> {
     Ok(format!("KEY={}*{}:{}:{}:1", n, p / n, s, extra))
 }
 
+/// Zero-allocation byte-window scan for PornHub's `leastFactor` JS challenge.
+pub(crate) fn has_ph_challenge(bytes: &[u8]) -> bool {
+    bytes.windows(11).any(|w| w == b"leastFactor")
+}
+
 #[derive(Clone)]
 pub struct FetchService {
     client: reqwest::Client,
@@ -339,8 +344,7 @@ impl FetchService {
             .to_vec();
 
         // Check if Pornhub challenge appeared on target video page (zero-allocation byte window check)
-        let has_challenge = bytes.windows(11).any(|w| w == b"leastFactor");
-        if is_pornhub && has_challenge {
+        if is_pornhub && has_ph_challenge(&bytes) {
             info!("Pornhub challenge on target page. Re-authenticating...");
             // Invalidate cookies
             {
@@ -376,5 +380,34 @@ impl FetchService {
 
         self.cache.set(url, bytes.clone()).await;
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_has_ph_challenge_byte_window_and_solver() {
+        let normal_html = b"<html><head><title>Makima Gives Denji</title></head><body><div>normal</div></body></html>";
+        assert!(!has_ph_challenge(normal_html));
+
+        let challenge_html = r#"
+        <html><script type="text/javascript">
+        function leastFactor(n){return n;}
+        function go(){
+            var p=170003;
+            var s=2;
+            if((s>>1)&1)p+=2*3;else p-=1*1;
+            p+=0;
+            n=leastFactor(p);
+            document.cookie="KEY="+n+"*"+p/n+":"+s+":16777216:1;path=/;";
+        }
+        </script></html>"#;
+        assert!(has_ph_challenge(challenge_html.as_bytes()));
+        let cookie = solve_ph_challenge(challenge_html).expect("Should solve challenge");
+        assert!(cookie.starts_with("KEY="));
+        assert!(cookie.ends_with(":2:16777216:1"));
     }
 }

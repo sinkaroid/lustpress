@@ -47,6 +47,17 @@ pub fn sanitize_url_credentials(raw_url: &str, fallback: &str) -> String {
     }
 }
 
+/// Slices an HTML string just before footer containers (`<footer`, `id="footer"`, or `id="footer_wrapper"`)
+/// to avoid building DOM AST nodes for trailing site chrome and scripts.
+pub(crate) fn slice_before_footer(html: &str) -> &str {
+    let end_pos = html
+        .find("<footer")
+        .or_else(|| html.find("id=\"footer\""))
+        .or_else(|| html.find("id=\"footer_wrapper\""))
+        .unwrap_or(html.len());
+    &html[..end_pos]
+}
+
 /// Validates that an ID query is safe against URL query injection / path traversal (PRD J6)
 pub fn is_valid_id(id: &str) -> bool {
     let clean = id.trim();
