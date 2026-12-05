@@ -1,3 +1,4 @@
+use crate::util::sanitize_url_credentials;
 use deadpool_redis::redis::AsyncCommands;
 use deadpool_redis::{Config as RedisConfig, Pool as RedisPool, Runtime};
 use flate2::Compression;
@@ -64,17 +65,6 @@ async fn decompress_payload_async(data: Vec<u8>) -> Option<Vec<u8>> {
     }
 }
 
-fn sanitize_redis_url(url: &str) -> String {
-    if let Ok(mut parsed) = url::Url::parse(url) {
-        if parsed.password().is_some() {
-            let _ = parsed.set_password(Some("*****"));
-        }
-        parsed.to_string()
-    } else {
-        "redis://[redacted]".to_string()
-    }
-}
-
 #[derive(Clone)]
 pub enum CacheBackend {
     InMemory(MokaCache<String, Vec<u8>>),
@@ -101,7 +91,7 @@ impl CacheService {
         let backend = if let Some(url) = redis_url {
             info!(
                 "Initializing Redis cache backend with url: {}",
-                sanitize_redis_url(url)
+                sanitize_url_credentials(url, "redis://[redacted]")
             );
             let mut cfg = RedisConfig::from_url(url);
             let mut pool_cfg = deadpool_redis::PoolConfig::new(16);

@@ -21,8 +21,8 @@ tokio = { version = "1", features = ["full"] }
 tower = { version = "0.5" }
 tower-http = { version = "0.7", features = ["cors", "trace", "timeout"] }
 
-# HTTP client with native TLS and compression (matching jandapress)
-reqwest = { version = "0.13", features = ["json", "gzip", "deflate"] }
+# HTTP client with native TLS, compression, and HTTP/SOCKS proxy support
+reqwest = { version = "0.13", features = ["json", "gzip", "deflate", "socks"] }
 
 # HTML scraping & Regex
 scraper = "0.29"

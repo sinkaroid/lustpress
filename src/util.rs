@@ -35,6 +35,18 @@ pub fn static_selector(selector_str: &'static str) -> scraper::Selector {
     }
 }
 
+/// Masks any embedded password in a URL before logging.
+pub fn sanitize_url_credentials(raw_url: &str, fallback: &str) -> String {
+    if let Ok(mut parsed) = url::Url::parse(raw_url) {
+        if parsed.password().is_some() {
+            let _ = parsed.set_password(Some("*****"));
+        }
+        parsed.to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
 /// Validates that an ID query is safe against URL query injection / path traversal (PRD J6)
 pub fn is_valid_id(id: &str) -> bool {
     let clean = id.trim();
@@ -85,6 +97,22 @@ mod tests {
     fn test_encode_query() {
         assert_eq!(encode_query("hello world"), "hello+world");
         assert_eq!(encode_query("tag & category#1"), "tag+%26+category%231");
+    }
+
+    #[test]
+    fn test_sanitize_url_credentials() {
+        assert_eq!(
+            sanitize_url_credentials("http://user:secret@203.0.113.10:8080", "[redacted]"),
+            "http://user:*****@203.0.113.10:8080/"
+        );
+        assert_eq!(
+            sanitize_url_credentials("socks5h://203.0.113.10:1080", "[redacted]"),
+            "socks5h://203.0.113.10:1080"
+        );
+        assert_eq!(
+            sanitize_url_credentials("not a url", "proxy://[redacted]"),
+            "proxy://[redacted]"
+        );
     }
 
     #[test]
