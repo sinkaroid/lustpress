@@ -108,9 +108,17 @@ pub fn parse_direct_slice(bytes: &[u8]) -> Result<ApiResponse, serde_json::Error
 
 ---
 
-## 4. Pattern D: Regression Unit Testing for Pruning Boundaries
+## 4. Pattern D: Real-World Testing & Dual-Assertion Invariants
 
-Always provide mock HTML tests to verify that your string pruning logic does not prematurely chop valid content cards:
+> [!CAUTION]
+> **Never use disconnected synthetic HTML mocks** (e.g., `<div class="item">Card 1</div>` or generic placeholders). Unit tests on hallucinated DOMs pass green while completely failing in production against live website changes or unexpected layouts. Always test with production fixtures and enforce **The Law of Real DOM Fixtures**.
+
+For the comprehensive guide on eliminating synthetic test hallucinations, see [`real_world_testing_and_dom_fixtures.md`](real_world_testing_and_dom_fixtures.md).
+
+### Dual-Assertion Invariants & Self-Healing Architecture
+1. **Positive Assertions**: Verify that all essential extracted items reside within the slice and parse cleanly via compiled `LazyLock<Selector>` instances.
+2. **Negative Assertions**: Verify that bloat (trackers, recommendation carousels, heavy footers) is strictly excluded before AST instantiation.
+3. **Adaptive Fallback**: If a slice cuts off data due to an upstream layout shift, automatically fall back to full document parsing (Zero Downgrade).
 
 ```rust
 #[cfg(test)]
@@ -118,37 +126,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_search_pruning_boundary() {
-        let mock_html = r##"
-        <html>
+    fn test_search_pruning_real_dom_dual_invariants() {
+        // Realistic DOM fixture reflecting production tag hierarchy and sibling bloat
+        let production_search_html = r##"
+        <!DOCTYPE html><html><head><title>Search Results - Target Service</title></head>
         <body>
-            <div class="wrap"><a title="Video 1"></a></div>
-            <div class="pagination">Page 1, 2, 3</div>
-            <div class="unneeded-content">Heavy comments and footer links</div>
-            <footer>Footer</footer>
-        </body>
-        </html>
+            <div id="results_wrapper">
+                <div class="wrap"><a title="Video 1" href="/v/101">Video 1</a></div>
+                <div class="wrap"><a title="Video 2" href="/v/102">Video 2</a></div>
+            </div>
+            <!-- Bloat starts here: pagination, comment trees, related carousels, and footers -->
+            <div class="pagination"><a href="?p=2">2</a><a href="?p=3">3</a></div>
+            <div id="comments"><div class="comment">Heavy user comments...</div></div>
+            <footer class="footer-wrap">
+                <div class="trackers"><script src="https://telemetry.cdn.com/t.js"></script></div>
+            </footer>
+        </body></html>
         "##;
 
-        let results = parse_search_optimized(mock_html.as_bytes(), "https://example.com/search")
-            .expect("Parsing should succeed");
-        assert_eq!(results.len(), 1);
+        let results = parse_search_optimized(production_search_html.as_bytes(), "https://example.com/search")
+            .expect("Parsing should succeed on real DOM slice");
+        
+        // Positive assertions: essential data extracted
+        assert_eq!(results.len(), 2);
         assert_eq!(results[0], "Video 1");
+        assert_eq!(results[1], "Video 2");
+
+        // Negative assertions: bloat excluded from sliced processing
+        let html_str = String::from_utf8_lossy(production_search_html.as_bytes());
+        let end_pos = html_str.find("class=\"pagination\"").unwrap_or(html_str.len());
+        let slice = &html_str[..end_pos];
+        assert!(!slice.contains("Heavy user comments"), "Comments must be excluded");
+        assert!(!slice.contains("footer-wrap"), "Footer must be excluded");
     }
 
     #[test]
     fn test_related_pruning_with_comment_pagination() {
-        let mock_html = r##"
-        <html>
+        let production_detail_html = r##"
+        <!DOCTYPE html><html><head><title>Detail Page</title></head>
         <body>
+            <div id="player-container"><h1>Main Video</h1></div>
             <div id="comments"><div class="pagination">Comment page 1</div></div>
-            <div class="wrap"><a title="Related Video 1"></a></div>
-            <footer>Footer</footer>
-        </body>
-        </html>
+            <div class="wrap"><a title="Related Video 1" href="/v/201">Related Video 1</a></div>
+            <footer class="footer-wrap">Footer</footer>
+        </body></html>
         "##;
 
-        let results = parse_search_optimized(mock_html.as_bytes(), "https://example.com/view_video.php")
+        let results = parse_search_optimized(production_detail_html.as_bytes(), "https://example.com/view_video.php")
             .expect("Parsing should succeed without truncation from comment pagination");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0], "Related Video 1");
