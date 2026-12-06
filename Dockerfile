@@ -3,7 +3,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libs
 
 WORKDIR /usr/src/lustpress
 COPY . .
-RUN cargo build --release
+RUN cargo build --release --locked --bin lustpress
 
 # Runtime stage
 FROM debian:bookworm-slim

@@ -1,8 +1,9 @@
 [package]
 name = "lustpress"
-version = "9.1.11"
+version = "9.1.13"
 edition = "2024"
 rust-version = "1.96.0"
+default-run = "lustpress"
 authors = ["sinkaroid"]
 license = "MIT"
 description = "Unified REST + GraphQL API for PornHub and other R18 websites"

@@ -11,6 +11,12 @@ use tracing::{debug, info, warn};
 
 const INLINE_CODEC_LIMIT: usize = 16 * 1024;
 
+fn compress_slice(data: &[u8]) -> Option<Vec<u8>> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(data).ok()?;
+    encoder.finish().ok()
+}
+
 /// Compresses bytes using fast Gzip if payload exceeds 512 bytes.
 /// Payloads <= 512 bytes remain uncompressed to avoid compression overhead.
 pub fn compress_payload(data: Vec<u8>) -> Vec<u8> {
@@ -18,15 +24,7 @@ pub fn compress_payload(data: Vec<u8>) -> Vec<u8> {
         return data;
     }
 
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    if encoder.write_all(&data).is_ok() {
-        match encoder.finish() {
-            Ok(compressed) => compressed,
-            Err(_) => data,
-        }
-    } else {
-        data
-    }
+    compress_slice(&data).unwrap_or(data)
 }
 
 /// Decompresses bytes if Gzip magic bytes (0x1f, 0x8b) are detected.
@@ -42,11 +40,12 @@ pub fn decompress_payload(data: Vec<u8>) -> Vec<u8> {
     data
 }
 
-async fn compress_payload_async(data: Vec<u8>) -> Option<Vec<u8>> {
+async fn compress_payload_async(data: &[u8]) -> Option<Vec<u8>> {
     if data.len() <= INLINE_CODEC_LIMIT {
-        Some(compress_payload(data))
+        Some(compress_slice(data).unwrap_or_else(|| data.to_vec()))
     } else {
-        tokio::task::spawn_blocking(move || compress_payload(data))
+        let owned = data.to_vec();
+        tokio::task::spawn_blocking(move || compress_payload(owned))
             .await
             .ok()
     }
@@ -215,24 +214,26 @@ impl CacheService {
         }
     }
 
-    pub async fn set(&self, key: &str, value: Vec<u8>) {
+    pub async fn set(&self, key: &str, value: &[u8]) {
         if key.contains("/random") {
             return;
         }
 
-        let payload = if self.compress {
+        let compressed = if self.compress && value.len() > 512 {
             match compress_payload_async(value).await {
-                Some(c) => c,
+                Some(c) => Some(c),
                 None => return,
             }
         } else {
-            value
+            None
         };
-        debug!("[CACHE SET] {key} ({} bytes payload)", payload.len());
+        let payload_len = compressed.as_ref().map_or(value.len(), Vec::len);
+        debug!("[CACHE SET] {key} ({payload_len} bytes payload)");
 
         match &self.backend {
             CacheBackend::InMemory(cache) => {
-                cache.insert(key.to_string(), payload).await;
+                let owned = compressed.unwrap_or_else(|| value.to_vec());
+                cache.insert(key.to_string(), owned).await;
             }
             CacheBackend::Redis(pool) => {
                 let mut conn = match pool.get().await {
@@ -245,7 +246,8 @@ impl CacheService {
 
                 let redis_key = format!("{}{}", self.prefix, key);
                 let ttl_secs = self.ttl.as_secs();
-                let res: Result<(), _> = conn.set_ex(&redis_key, payload, ttl_secs).await;
+                let payload_slice = compressed.as_deref().unwrap_or(value);
+                let res: Result<(), _> = conn.set_ex(&redis_key, payload_slice, ttl_secs).await;
                 if let Err(err) = res {
                     warn!("Redis SETEX error: {err}");
                 }
@@ -265,11 +267,11 @@ mod tests {
         let cache = CacheService::new(1000, 1, None, false).unwrap();
 
         // Inserting 600 bytes payload
-        cache.set("https://example.com/1", vec![1u8; 600]).await;
+        cache.set("https://example.com/1", &vec![1u8; 600]).await;
         assert!(cache.get("https://example.com/1").await.is_some());
 
         // Inserting another 600 bytes payload (exceeds 1000 bytes)
-        cache.set("https://example.com/2", vec![2u8; 600]).await;
+        cache.set("https://example.com/2", &vec![2u8; 600]).await;
         cache.run_pending_tasks().await;
 
         // Since 600 + 600 + overhead > 1000, one entry must be evicted
@@ -284,7 +286,7 @@ mod tests {
     #[tokio::test]
     async fn test_random_urls_never_cached() {
         let cache = CacheService::new(10_000, 1, None, false).unwrap();
-        cache.set("https://example.com/random", vec![1, 2, 3]).await;
+        cache.set("https://example.com/random", &[1, 2, 3]).await;
         assert!(cache.get("https://example.com/random").await.is_none());
     }
 
@@ -293,7 +295,7 @@ mod tests {
         let payload = vec![b'a'; 20_000];
         let cache_uncompressed = CacheService::new(100_000, 1, None, false).unwrap();
         cache_uncompressed
-            .set("https://example.com/raw", payload.clone())
+            .set("https://example.com/raw", &payload)
             .await;
         assert_eq!(
             cache_uncompressed.get("https://example.com/raw").await,
@@ -302,7 +304,7 @@ mod tests {
 
         let cache_compressed = CacheService::new(100_000, 1, None, true).unwrap();
         cache_compressed
-            .set("https://example.com/gz", payload.clone())
+            .set("https://example.com/gz", &payload)
             .await;
         assert_eq!(
             cache_compressed.get("https://example.com/gz").await,
