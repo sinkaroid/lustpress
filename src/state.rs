@@ -24,6 +24,22 @@ pub struct AppState {
     geo_cache: Arc<RwLock<Option<(String, Instant, Duration)>>>,
 }
 
+fn base_client_builder(
+    config: &Config,
+    headers: reqwest::header::HeaderMap,
+) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .default_headers(headers)
+        .connect_timeout(Duration::from_secs(config.upstream_connect_timeout_secs))
+        .timeout(Duration::from_secs(config.upstream_timeout_secs))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .pool_max_idle_per_host(10)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .tcp_keepalive(Duration::from_secs(60))
+        .gzip(true)
+        .deflate(true)
+}
+
 impl AppState {
     pub async fn new(config: Config) -> Result<Self, String> {
         let cache = CacheService::new(
@@ -40,32 +56,32 @@ impl AppState {
                 .map_err(|e| e.to_string())?,
         );
 
-        let mut client_builder = reqwest::Client::builder()
-            .default_headers(headers)
-            .connect_timeout(Duration::from_secs(config.upstream_connect_timeout_secs))
-            .timeout(Duration::from_secs(config.upstream_timeout_secs))
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .pool_max_idle_per_host(10)
-            .pool_idle_timeout(Duration::from_secs(90))
-            .tcp_keepalive(Duration::from_secs(60))
-            .gzip(true)
-            .deflate(true);
-
-        if let Some(ref proxy_url) = config.proxy_url {
-            let proxy =
-                reqwest::Proxy::all(proxy_url).map_err(|e| format!("Invalid PROXY_URL: {e}"))?;
-            client_builder = client_builder.proxy(proxy);
-            info!(
-                "Upstream proxy enabled: {}",
-                sanitize_url_credentials(proxy_url, "proxy://[redacted]")
-            );
-        }
-
-        let http_client = client_builder
+        let direct_client = base_client_builder(&config, headers.clone())
             .build()
             .map_err(|e| format!("Failed to initialize reqwest client: {e}"))?;
 
-        let fetch = FetchService::new(http_client, cache.clone(), config.user_agent.clone());
+        let proxy_client = if let Some(ref proxy_url) = config.proxy_url {
+            let proxy =
+                reqwest::Proxy::all(proxy_url).map_err(|e| format!("Invalid PROXY_URL: {e}"))?;
+            let client = base_client_builder(&config, headers)
+                .proxy(proxy)
+                .build()
+                .map_err(|e| format!("Failed to initialize proxy reqwest client: {e}"))?;
+            info!(
+                "Upstream proxy enabled (direct HTTP fallback on failure): {}",
+                sanitize_url_credentials(proxy_url, "proxy://[redacted]")
+            );
+            Some(client)
+        } else {
+            None
+        };
+
+        let fetch = FetchService::new(
+            direct_client,
+            proxy_client,
+            cache.clone(),
+            config.user_agent.clone(),
+        );
 
         Ok(Self {
             config: Arc::new(config),
@@ -88,10 +104,9 @@ impl AppState {
         // 2. Fetch outside of any locks to avoid blocking worker threads across .await
         let loc = match self
             .fetch
-            .client()
-            .get("https://ipwho.is/")
-            .timeout(Duration::from_secs(5))
-            .send()
+            .send_with_direct_fallback(|c| {
+                c.get("https://ipwho.is/").timeout(Duration::from_secs(5))
+            })
             .await
         {
             Ok(resp) => {

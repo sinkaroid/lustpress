@@ -1,13 +1,17 @@
 use crate::cache::CacheService;
 use crate::error::AppError;
 use regex::Regex;
+use reqwest::StatusCode;
 use reqwest::header::{
     ACCEPT, ACCEPT_LANGUAGE, COOKIE, HeaderMap, HeaderValue, REFERER, USER_AGENT,
 };
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
+
+const PROXY_COOLDOWN_SECS: u64 = 60;
 
 pub const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
@@ -198,15 +202,33 @@ pub(crate) fn has_ph_challenge(bytes: &[u8]) -> bool {
 #[derive(Clone)]
 pub struct FetchService {
     client: reqwest::Client,
+    proxy_client: Option<reqwest::Client>,
+    proxy_cooldown_until: Arc<AtomicU64>,
+    proxy_tripped: Arc<AtomicBool>,
     cache: CacheService,
     ph_cookies: Arc<RwLock<Option<(String, Instant)>>>,
     default_ua: String,
 }
 
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
 impl FetchService {
-    pub fn new(client: reqwest::Client, cache: CacheService, default_ua: String) -> Self {
+    pub fn new(
+        client: reqwest::Client,
+        proxy_client: Option<reqwest::Client>,
+        cache: CacheService,
+        default_ua: String,
+    ) -> Self {
         Self {
             client,
+            proxy_client,
+            proxy_cooldown_until: Arc::new(AtomicU64::new(0)),
+            proxy_tripped: Arc::new(AtomicBool::new(false)),
             cache,
             ph_cookies: Arc::new(RwLock::new(None)),
             default_ua,
@@ -215,6 +237,68 @@ impl FetchService {
 
     pub fn client(&self) -> &reqwest::Client {
         &self.client
+    }
+
+    /// Executes an upstream request through `PROXY_URL` when healthy, automatically falling back
+    /// to direct `self.client` with a 60s circuit-breaker cooldown if the proxy fails or returns 407.
+    pub async fn send_with_direct_fallback<F>(
+        &self,
+        build_req: F,
+    ) -> Result<reqwest::Response, reqwest::Error>
+    where
+        F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+    {
+        if let Some(resp) = self.try_send_via_proxy(&build_req).await {
+            return Ok(resp);
+        }
+        build_req(&self.client).send().await
+    }
+
+    async fn try_send_via_proxy<F>(&self, build_req: &F) -> Option<reqwest::Response>
+    where
+        F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+    {
+        let proxy_client = self.proxy_client.as_ref()?;
+        let now = now_unix_secs();
+        if now < self.proxy_cooldown_until.load(Ordering::Relaxed) {
+            return None;
+        }
+
+        match build_req(proxy_client).send().await {
+            Ok(resp) if resp.status() != StatusCode::PROXY_AUTHENTICATION_REQUIRED => {
+                if self.proxy_tripped.swap(false, Ordering::Relaxed) {
+                    self.proxy_cooldown_until.store(0, Ordering::Relaxed);
+                    info!("Upstream proxy recovered; resuming proxied routing");
+                }
+                Some(resp)
+            }
+            Ok(_) => {
+                self.trip_proxy_cooldown(now, "proxy returned 407 Proxy Authentication Required");
+                None
+            }
+            Err(err) => {
+                self.trip_proxy_cooldown(now, &err.to_string());
+                None
+            }
+        }
+    }
+
+    fn trip_proxy_cooldown(&self, now_secs: u64, reason: &str) {
+        self.proxy_cooldown_until.store(
+            now_secs.saturating_add(PROXY_COOLDOWN_SECS),
+            Ordering::Relaxed,
+        );
+        if !self.proxy_tripped.swap(true, Ordering::Relaxed) {
+            warn!(
+                "Upstream proxy unavailable ({reason}); falling back to direct HTTP for {PROXY_COOLDOWN_SECS}s"
+            );
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_proxy_in_cooldown(&self) -> bool {
+        self.proxy_tripped.load(Ordering::Relaxed)
+            && now_unix_secs() < self.proxy_cooldown_until.load(Ordering::Relaxed)
     }
 
     pub async fn get_pornhub_cookies(&self) -> Result<String, AppError> {
@@ -251,10 +335,7 @@ impl FetchService {
         headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("en-US,en;q=0.9"));
 
         let res = self
-            .client
-            .get(base_url)
-            .headers(headers)
-            .send()
+            .send_with_direct_fallback(|c| c.get(base_url).headers(headers.clone()))
             .await
             .map_err(|e| AppError::Internal(format!("Failed to connect to PornHub: {e}")))?;
 
@@ -307,26 +388,29 @@ impl FetchService {
         }
 
         let is_pornhub = url.contains("pornhub.com");
-        let mut req = self.client.get(url);
-
-        if is_pornhub {
-            let cookies = self.get_pornhub_cookies().await?;
-            req = req
-                .header(USER_AGENT, BROWSER_UA)
-                .header(COOKIE, cookies)
-                .header(REFERER, "https://www.pornhub.com/")
-                .header(
-                    ACCEPT,
-                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                )
-                .header(ACCEPT_LANGUAGE, "en-US,en;q=0.9");
+        let ph_cookies = if is_pornhub {
+            Some(self.get_pornhub_cookies().await?)
         } else {
-            req = req.header(USER_AGENT, &self.default_ua);
-        }
+            None
+        };
 
         debug!("[FETCH] {url}");
-        let res = req
-            .send()
+        let res = self
+            .send_with_direct_fallback(|c| {
+                let req = c.get(url);
+                if let Some(ref cookies) = ph_cookies {
+                    req.header(USER_AGENT, BROWSER_UA)
+                        .header(COOKIE, cookies)
+                        .header(REFERER, "https://www.pornhub.com/")
+                        .header(
+                            ACCEPT,
+                            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                        )
+                        .header(ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+                } else {
+                    req.header(USER_AGENT, &self.default_ua)
+                }
+            })
             .await
             .map_err(|e| AppError::Internal(e.to_string()))?;
 
@@ -353,12 +437,12 @@ impl FetchService {
             }
             let new_cookies = self.get_pornhub_cookies().await?;
             let retry_res = self
-                .client
-                .get(url)
-                .header(USER_AGENT, BROWSER_UA)
-                .header(COOKIE, new_cookies)
-                .header(REFERER, "https://www.pornhub.com/")
-                .send()
+                .send_with_direct_fallback(|c| {
+                    c.get(url)
+                        .header(USER_AGENT, BROWSER_UA)
+                        .header(COOKIE, &new_cookies)
+                        .header(REFERER, "https://www.pornhub.com/")
+                })
                 .await
                 .map_err(|e| AppError::Internal(e.to_string()))?;
 
@@ -374,11 +458,11 @@ impl FetchService {
                 .await
                 .map_err(|e| AppError::Internal(e.to_string()))?
                 .to_vec();
-            self.cache.set(url, retry_bytes.clone()).await;
+            self.cache.set(url, &retry_bytes).await;
             return Ok(retry_bytes);
         }
 
-        self.cache.set(url, bytes.clone()).await;
+        self.cache.set(url, &bytes).await;
         Ok(bytes)
     }
 }
@@ -409,5 +493,171 @@ mod tests {
         let cookie = solve_ph_challenge(challenge_html).expect("Should solve challenge");
         assert!(cookie.starts_with("KEY="));
         assert!(cookie.ends_with(":2:16777216:1"));
+    }
+
+    #[tokio::test]
+    async fn test_dead_proxy_407_trips_cooldown_and_falls_back_to_direct() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = target_listener.accept().await {
+                let mut buf = [0_u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\ndirect-ok")
+                    .await;
+            }
+        });
+
+        let dead_proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_proxy_addr = dead_proxy_listener.local_addr().unwrap();
+        let proxy_hits = Arc::new(AtomicU64::new(0));
+        let hits_bg = Arc::clone(&proxy_hits);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = dead_proxy_listener.accept().await {
+                hits_bg.fetch_add(1, Ordering::Relaxed);
+                let mut buf = [0_u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+            }
+        });
+
+        let direct = reqwest::Client::builder().build().unwrap();
+        let proxy = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://{dead_proxy_addr}")).unwrap())
+            .build()
+            .unwrap();
+        let cache = CacheService::new(4096, 1, None, false).unwrap();
+        let fetch = FetchService::new(direct, Some(proxy), cache, "test-ua".to_string());
+
+        // 1. Proxy returns 407 -> trips 60s cooldown and falls back cleanly to direct 200 OK
+        let resp1 = fetch
+            .send_with_direct_fallback(|c| c.get(format!("http://{target_addr}/")))
+            .await
+            .unwrap();
+        assert_eq!(resp1.status(), StatusCode::OK);
+        assert_eq!(resp1.text().await.unwrap(), "direct-ok");
+        assert!(fetch.is_proxy_in_cooldown());
+        assert_eq!(proxy_hits.load(Ordering::Relaxed), 1);
+
+        // 2. Subsequent request during cooldown skips proxy without hitting it again
+        let resp2 = fetch
+            .send_with_direct_fallback(|c| c.get(format!("http://{target_addr}/")))
+            .await
+            .unwrap();
+        assert_eq!(resp2.text().await.unwrap(), "direct-ok");
+        assert_eq!(proxy_hits.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn test_unreachable_proxy_fallback_and_recovery_after_cooldown() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = target_listener.accept().await {
+                let mut buf = [0_u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\ndirect-ok")
+                    .await;
+            }
+        });
+
+        // Bind then drop immediately so connections to this port are refused
+        let closed_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_addr = closed_listener.local_addr().unwrap();
+        drop(closed_listener);
+
+        let direct = reqwest::Client::builder().build().unwrap();
+        let dead_proxy = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://{closed_addr}")).unwrap())
+            .build()
+            .unwrap();
+        let cache = CacheService::new(4096, 1, None, false).unwrap();
+        let fetch = FetchService::new(
+            direct.clone(),
+            Some(dead_proxy),
+            cache.clone(),
+            "test-ua".to_string(),
+        );
+
+        let resp = fetch
+            .send_with_direct_fallback(|c| c.get(format!("http://{target_addr}/")))
+            .await
+            .unwrap();
+        assert_eq!(resp.text().await.unwrap(), "direct-ok");
+        assert!(fetch.is_proxy_in_cooldown());
+
+        // Recovery test with a healthy proxy and expired cooldown
+        let live_proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let live_proxy_addr = live_proxy_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = live_proxy_listener.accept().await {
+                let mut buf = [0_u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nvia-proxy")
+                    .await;
+            }
+        });
+
+        let live_proxy = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://{live_proxy_addr}")).unwrap())
+            .build()
+            .unwrap();
+        let recovered_fetch =
+            FetchService::new(direct, Some(live_proxy), cache, "test-ua".to_string());
+        recovered_fetch.trip_proxy_cooldown(0, "simulated expired cooldown");
+        assert!(!recovered_fetch.is_proxy_in_cooldown());
+
+        let resp_rec = recovered_fetch
+            .send_with_direct_fallback(|c| c.get(format!("http://{target_addr}/")))
+            .await
+            .unwrap();
+        assert_eq!(resp_rec.text().await.unwrap(), "via-proxy");
+        assert!(!recovered_fetch.is_proxy_in_cooldown());
+    }
+
+    #[tokio::test]
+    async fn test_upstream_403_via_proxy_does_not_trip_cooldown() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = proxy_listener.accept().await {
+                let mut buf = [0_u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            }
+        });
+
+        let direct = reqwest::Client::builder().build().unwrap();
+        let proxy = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://{proxy_addr}")).unwrap())
+            .build()
+            .unwrap();
+        let cache = CacheService::new(4096, 1, None, false).unwrap();
+        let fetch = FetchService::new(direct, Some(proxy), cache, "test-ua".to_string());
+
+        let resp = fetch
+            .send_with_direct_fallback(|c| c.get("http://example.com/"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert!(!fetch.is_proxy_in_cooldown());
     }
 }

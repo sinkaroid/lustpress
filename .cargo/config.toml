@@ -5,6 +5,7 @@ watch = "watch -x run"
 start = "run --release"
 prod = "run --release"
 build-release = "build --release"
+chore-release = ["run", "--locked", "--quiet", "--bin", "chore_release", "--"]
 
 # Verification, Lints & Static Analysis (matches typecheck, lint, lint:fix)
 typecheck = "check --all-targets"

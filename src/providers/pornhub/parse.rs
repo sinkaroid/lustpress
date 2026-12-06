@@ -31,45 +31,103 @@ static SEL_SEARCH_DURATION: LazyLock<Selector> = LazyLock::new(|| static_selecto
 static SEL_SEARCH_VIEWS: LazyLock<Selector> =
     LazyLock::new(|| static_selector("div.videoDetailsBlock span.views"));
 
-/// Slices PornHub watch-page HTML before comments, recommendations, and footer bloat.
+fn find_earliest_tag_marker(html: &str, from: usize, markers: &[&str]) -> Option<usize> {
+    let slice = html.get(from..)?;
+    markers
+        .iter()
+        .filter_map(|marker| {
+            let rel = slice.find(marker)?;
+            let abs = from + rel;
+            Some(html[from..abs].rfind('<').map_or(abs, |lt| from + lt))
+        })
+        .min()
+}
+
+const PH_GET_TAIL_MARKERS: &[&str] = &[
+    "class=\"sideColumn\"",
+    "recommendedVideos js-recommendedVideos",
+    "class=\"recommendedVideos\"",
+    "id=\"under-player-comments\"",
+    "id=\"cmtWrapper\"",
+    "<footer",
+    "id=\"footer\"",
+];
+
+/// Slices PornHub watch-page HTML before sidebars, recommendations, comments, and footer bloat.
 pub(crate) fn slice_pornhub_get(html: &str) -> &str {
-    let end_pos = html
-        .find("id=\"cmtWrapper\"")
-        .or_else(|| html.find("class=\"recommendedVideos\""))
-        .or_else(|| html.find("<footer"))
-        .or_else(|| html.find("id=\"footer\""))
-        .unwrap_or(html.len());
+    let end_pos = find_earliest_tag_marker(html, 0, PH_GET_TAIL_MARKERS).unwrap_or(html.len());
     &html[..end_pos]
 }
 
-/// Slices PornHub search/related HTML before pagination (on search pages) and footer bloat.
+fn slice_pornhub_get_head(html: &str) -> Option<&str> {
+    let head_end = html.find("</head>").map(|p| p + 7)?;
+    let head_slice = &html[..head_end];
+    let head_start = head_slice
+        .find("<link rel=\"canonical\"")
+        .or_else(|| head_slice.find("<meta property=\"og:"))
+        .or_else(|| head_slice.find("<head"))
+        .unwrap_or(0);
+    Some(&html[head_start..head_end])
+}
+
+fn slice_pornhub_get_details(html: &str) -> Option<&str> {
+    let marker_pos = html
+        .find("class=\"title-container\"")
+        .or_else(|| html.find("<div class=\"views\""))?;
+    let start = html[..marker_pos].rfind('<').unwrap_or(marker_pos);
+    let end = find_earliest_tag_marker(html, start, PH_GET_TAIL_MARKERS).unwrap_or(html.len());
+    Some(&html[start..end])
+}
+
+/// Slices PornHub search/related HTML to the video list window before pagination and footer bloat.
 pub(crate) fn slice_pornhub_search<'a>(html: &'a str, url: &str) -> &'a str {
     let is_related = url.contains("view_video.php");
 
-    // Do not prune at pagination for view_video.php (?related) since comment
-    // pagination or tab controls may precede recommended video containers (div.wrap).
-    let end_pos = if is_related {
-        html.find("<footer")
-            .or_else(|| html.find("id=\"footer\""))
-            .or_else(|| html.find("class=\"footer-wrap\""))
-            .unwrap_or(html.len())
-    } else {
-        html.find("class=\"page_numbers\"")
-            .or_else(|| html.find("class=\"pagination3"))
-            .or_else(|| html.find("class=\"pagination\""))
-            .or_else(|| html.find("<footer"))
-            .or_else(|| html.find("id=\"footer\""))
-            .or_else(|| html.find("class=\"footer-wrap\""))
-            .unwrap_or(html.len())
-    };
-    &html[..end_pos]
+    if is_related {
+        let start = html
+            .find("class=\"extraRelatedVid")
+            .or_else(|| html.find("class=\"sideColumn\""))
+            .or_else(|| html.find("recommendedVideos js-recommendedVideos"))
+            .or_else(|| html.find("class=\"recommendedVideos\""))
+            .and_then(|p| html[..p].rfind('<'))
+            .unwrap_or(0);
+        let end = find_earliest_tag_marker(
+            html,
+            start,
+            &[
+                "id=\"under-player-comments\"",
+                "id=\"cmtWrapper\"",
+                "<footer",
+                "id=\"footer\"",
+                "class=\"footer-wrap\"",
+            ],
+        )
+        .unwrap_or(html.len());
+        return &html[start..end];
+    }
+
+    let start = html
+        .find("class=\"pcVideoListItem")
+        .and_then(|p| html[..p].rfind('<'))
+        .unwrap_or(0);
+    let end = find_earliest_tag_marker(
+        html,
+        start,
+        &[
+            "class=\"page_numbers\"",
+            "class=\"pagination3",
+            "class=\"pagination\"",
+            "<footer",
+            "id=\"footer\"",
+            "class=\"footer-wrap\"",
+        ],
+    )
+    .unwrap_or(html.len());
+    &html[start..end]
 }
 
-pub fn parse_pornhub_get(body: &[u8]) -> Result<VideoResponse, AppError> {
-    let html_str = String::from_utf8_lossy(body);
-    let document = Html::parse_document(slice_pornhub_get(&html_str));
-
-    let link = document
+fn extract_pornhub_get(head_doc: &Html, details_doc: &Html) -> VideoResponse {
+    let link = head_doc
         .select(&SEL_CANONICAL)
         .next()
         .and_then(|el| el.value().attr("href"))
@@ -78,7 +136,7 @@ pub fn parse_pornhub_get(body: &[u8]) -> Result<VideoResponse, AppError> {
 
     let id = link.split('=').nth(1).unwrap_or("None").to_string();
 
-    let title = document
+    let title = head_doc
         .select(&SEL_OG_TITLE)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -86,14 +144,14 @@ pub fn parse_pornhub_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .trim()
         .to_string();
 
-    let image = document
+    let image = head_doc
         .select(&SEL_OG_IMAGE)
         .next()
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let duration_sec: u64 = document
+    let duration_sec: u64 = head_doc
         .select(&SEL_OG_DURATION)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -101,49 +159,49 @@ pub fn parse_pornhub_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .unwrap_or(0);
     let duration = second_to_minute(duration_sec);
 
-    let views = document
-        .select(&SEL_VIEWS)
-        .next()
-        .map(|el| el.text().collect::<String>().trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "None".to_string());
-
-    let rating = document
-        .select(&SEL_RATING)
-        .next()
-        .map(|el| el.text().collect::<String>().trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "None".to_string());
-
-    let video_info = document
-        .select(&SEL_VIDEO_INFO)
-        .next()
-        .map(|el| el.text().collect::<String>().trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "None".to_string());
-
-    let upvote = document
-        .select(&SEL_UPVOTE)
-        .next()
-        .and_then(|el| el.value().attr("data-rating"))
-        .unwrap_or("None")
-        .to_string();
-
-    let downvote = document
-        .select(&SEL_DOWNVOTE)
-        .next()
-        .and_then(|el| el.value().attr("data-rating"))
-        .unwrap_or("None")
-        .to_string();
-
-    let video = document
+    let video = head_doc
         .select(&SEL_OG_VIDEO)
         .next()
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let mut raw_tags: Vec<String> = document
+    let views = details_doc
+        .select(&SEL_VIEWS)
+        .next()
+        .map(|el| el.text().collect::<String>().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "None".to_string());
+
+    let rating = details_doc
+        .select(&SEL_RATING)
+        .next()
+        .map(|el| el.text().collect::<String>().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "None".to_string());
+
+    let video_info = details_doc
+        .select(&SEL_VIDEO_INFO)
+        .next()
+        .map(|el| el.text().collect::<String>().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "None".to_string());
+
+    let upvote = details_doc
+        .select(&SEL_UPVOTE)
+        .next()
+        .and_then(|el| el.value().attr("data-rating"))
+        .unwrap_or("None")
+        .to_string();
+
+    let downvote = details_doc
+        .select(&SEL_DOWNVOTE)
+        .next()
+        .and_then(|el| el.value().attr("data-rating"))
+        .unwrap_or("None")
+        .to_string();
+
+    let mut raw_tags: Vec<String> = details_doc
         .select(&SEL_TAGS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
@@ -157,13 +215,13 @@ pub fn parse_pornhub_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .filter(|t| t != "Suggest" && t != " Suggest")
         .collect();
 
-    let models: Vec<String> = document
+    let models: Vec<String> = details_doc
         .select(&SEL_MODELS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
 
-    Ok(VideoResponse {
+    VideoResponse {
         success: true,
         data: VideoDetails {
             title,
@@ -181,7 +239,29 @@ pub fn parse_pornhub_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         },
         source: link,
         assets: vec![video, image],
-    })
+    }
+}
+
+pub fn parse_pornhub_get(body: &[u8]) -> Result<VideoResponse, AppError> {
+    let html_str = String::from_utf8_lossy(body);
+
+    if let (Some(head_slice), Some(details_slice)) = (
+        slice_pornhub_get_head(&html_str),
+        slice_pornhub_get_details(&html_str),
+    ) {
+        let head_doc = Html::parse_document(head_slice);
+        let details_doc = Html::parse_document(details_slice);
+        let res = extract_pornhub_get(&head_doc, &details_doc);
+        drop(head_doc);
+        drop(details_doc);
+
+        if res.data.id != "None" || res.data.title != "None" {
+            return Ok(res);
+        }
+    }
+
+    let document = Html::parse_document(slice_pornhub_get(&html_str));
+    Ok(extract_pornhub_get(&document, &document))
 }
 
 fn extract_pornhub_search_items(document: &Html) -> Vec<SearchItem> {
@@ -338,6 +418,29 @@ mod tests {
 
     #[test]
     fn test_parse_pornhub_get_dual_invariants() {
+        let with_script_bloat = PH_GET_HTML
+            .replace(
+                "<head>",
+                "<head><script>var head_bloat = 'recommendedVideos';</script>",
+            )
+            .replace(
+                "<body>",
+                "<body><script>var player_bloat = 'recommendedVideos';</script>",
+            )
+            .replace(
+                "<div id=\"cmtWrapper\" class=\"videoViewPage\">",
+                "<div class=\"sideColumn\"><div class=\"extraRelatedVid\">Sidebar Card</div></div><div id=\"cmtWrapper\" class=\"videoViewPage\">",
+            );
+        let head_slice =
+            slice_pornhub_get_head(&with_script_bloat).expect("head slice should match");
+        let details_slice =
+            slice_pornhub_get_details(&with_script_bloat).expect("details slice should match");
+        assert!(!head_slice.contains("head_bloat"));
+        assert!(!details_slice.contains("player_bloat"));
+        assert!(!details_slice.contains("Sidebar Card"));
+        assert!(!details_slice.contains("All Comments"));
+        assert!(!details_slice.contains("Sitemap"));
+
         let pruned = slice_pornhub_get(PH_GET_HTML);
         assert!(pruned.contains("6484dd996d97a"));
         assert!(
@@ -346,7 +449,8 @@ mod tests {
         );
         assert!(!pruned.contains("Sitemap"), "Footer links must be severed");
 
-        let res = parse_pornhub_get(PH_GET_HTML.as_bytes()).expect("PH get parse should succeed");
+        let res =
+            parse_pornhub_get(with_script_bloat.as_bytes()).expect("PH get parse should succeed");
         assert!(res.success);
         assert_eq!(res.data.id, "6484dd996d97a");
         assert_eq!(
@@ -367,15 +471,23 @@ mod tests {
     #[test]
     fn test_parse_pornhub_search_with_pagination3_pruning() {
         let url = "https://www.pornhub.com/video/search?search=milf";
-        let pruned = slice_pornhub_search(PH_SEARCH_HTML, url);
+        let with_head_bloat = PH_SEARCH_HTML.replace(
+            "<head>",
+            "<head><script>var search_head_bloat = 1;</script>",
+        );
+        let pruned = slice_pornhub_search(&with_head_bloat, url);
         assert!(pruned.contains("6aec8d09a6458"));
+        assert!(
+            !pruned.contains("search_head_bloat"),
+            "Head script bloat before cards must be severed"
+        );
         assert!(
             !pruned.contains("page_number"),
             "pagination3 block must be severed"
         );
         assert!(!pruned.contains("Sitemap"), "Footer must be severed");
 
-        let res = parse_pornhub_search(PH_SEARCH_HTML.as_bytes(), url)
+        let res = parse_pornhub_search(with_head_bloat.as_bytes(), url)
             .expect("PH search parse should succeed");
         assert_eq!(res.data.len(), 2);
         assert_eq!(res.data[0].id, "6aec8d09a6458");
@@ -386,39 +498,65 @@ mod tests {
     fn test_parse_pornhub_related_with_comments_pagination() {
         let html = r##"<!DOCTYPE html>
 <html><body>
-    <div id="cmtWrapper"><div class="pagination3"><li class="page_number">2</li></div></div>
-    <ul class="recommendedVideos">
-        <li class="pcVideoListItem videoblock">
-            <div class="wrap flexibleHeight">
-                <a href="/view_video.php?viewkey=650474dde2a9d" title="Makima &amp; Power Cosplay Related">
-                    <img src="https://ei.phncdn.com/videos/rel.jpg" />
-                    <var class="duration">08:15</var>
-                </a>
-                <div class="videoDetailsBlock"><span class="views"><var>120K</var> views</span></div>
-            </div>
-        </li>
+    <ul class="dropdownHottestVideos">
+        <li class="pcVideoListItem"><div class="wrap"><a href="/view_video.php?viewkey=nav000" title="Navbar Hottest"><img src="https://ei.phncdn.com/nav.jpg" /></a></div></li>
     </ul>
+    <div id="cmtWrapper"><div class="pagination3"><li class="page_number">2</li></div></div>
+    <div class="sideColumn">
+        <div class="extraRelatedVid latestThumbDesign">
+            <ul class="videos">
+                <li class="pcVideoListItem videoblock">
+                    <div class="wrap flexibleHeight">
+                        <a href="/view_video.php?viewkey=65d3c46b9ab65" title="Sidebar Extra Related">
+                            <img src="https://ei.phncdn.com/videos/side.jpg" />
+                            <var class="duration">06:30</var>
+                        </a>
+                        <div class="videoDetailsBlock"><span class="views"><var>80K</var> views</span></div>
+                    </div>
+                </li>
+            </ul>
+        </div>
+    </div>
+    <div class="video-wrapper js-videosTabContent recommendedVideos js-recommendedVideos">
+        <ul class="recommendedVideosListing">
+            <li class="pcVideoListItem videoblock">
+                <div class="wrap flexibleHeight">
+                    <a href="/view_video.php?viewkey=650474dde2a9d" title="Makima &amp; Power Cosplay Related">
+                        <img src="https://ei.phncdn.com/videos/rel.jpg" />
+                        <var class="duration">08:15</var>
+                    </a>
+                    <div class="videoDetailsBlock"><span class="views"><var>120K</var> views</span></div>
+                </div>
+            </li>
+        </ul>
+    </div>
+    <div id="under-player-comments"><div id="cmtWrapper">Comments</div></div>
     <div id="footer"><a href="https://www.pornhub.com/sitemap">Sitemap</a></div>
 </body></html>"##;
         let url = "https://www.pornhub.com/view_video.php?viewkey=6484dd996d97a";
         let pruned = slice_pornhub_search(html, url);
+        assert!(pruned.contains("65d3c46b9ab65"));
         assert!(pruned.contains("650474dde2a9d"));
+        assert!(!pruned.contains("nav000"));
+        assert!(!pruned.contains("page_number"));
+        assert!(!pruned.contains("Comments"));
         assert!(!pruned.contains("Sitemap"));
 
         let res = parse_pornhub_search(html.as_bytes(), url)
-            .expect("Related parse must ignore comment pagination before cards");
-        assert_eq!(res.data.len(), 1);
-        assert_eq!(res.data[0].id, "650474dde2a9d");
+            .expect("Related parse must include sideColumn extraRelatedVid and recommendedVideos");
+        assert_eq!(res.data.len(), 2);
+        assert_eq!(res.data[0].id, "65d3c46b9ab65");
+        assert_eq!(res.data[1].id, "650474dde2a9d");
     }
 
     #[test]
     fn test_parse_pornhub_search_premature_footer_fallback() {
-        let premature = format!(
-            "<!-- class=\"page_numbers\" inline marker -->\n{}",
-            PH_SEARCH_HTML
+        let premature = PH_SEARCH_HTML.replace(
+            "<div class=\"wrap flexibleHeight\">",
+            "<!-- class=\"page_numbers\" inline marker --><div class=\"wrap flexibleHeight\">",
         );
         let url = "https://www.pornhub.com/video/search?search=milf";
-        assert!(!slice_pornhub_search(&premature, url).contains("6aec8d09a6458"));
+        assert!(!slice_pornhub_search(&premature, url).contains("class=\"wrap"));
         let res = parse_pornhub_search(premature.as_bytes(), url)
             .expect("Adaptive fallback must recover all real cards after premature marker");
         assert_eq!(res.data.len(), 2);
