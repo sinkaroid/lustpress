@@ -110,7 +110,7 @@ REDIS_URL = redis://default:somenicepassword@redis-666.c10.us-east-6-6.ec666.clo
 EXPIRE_CACHE = 1
 
 # you must identify your origin, if not set it will use default
-USER_AGENT = "lustpress/9.1.11 rustc/1.96.0"
+USER_AGENT = "yourCustomApp/version Rust/1.98.0"
 
 # optional: upstream proxy URL (http://, https://, socks5://, socks5h://)
 PROXY_URL = http://some_nice_user:some_nice_password@proxy-666.example.com:45050
@@ -134,7 +134,7 @@ docker run -d \
   -e LUSTPRESS_GRAPHQL=true \
   -e REDIS_URL='redis://default:somenicepassword@redis-666.c10.us-east-6-6.ec666.cloud.redislabs.com:1337' \
   -e EXPIRE_CACHE='1' \
-  -e USER_AGENT='lustpress/9.1.11 rustc/1.96.0' \
+  -e USER_AGENT='lustpress/9.1.12 rustc/1.96.0' \
   -e ENABLE_DEBUG_LOG=false \
   ghcr.io/sinkaroid/lustpress:latest
 ```
@@ -155,7 +155,7 @@ docker run -d \
   -e LUSTPRESS_GRAPHQL=true \
   -e REDIS_URL='redis://default:somenicepassword@redis-666.c10.us-east-6-6.ec666.cloud.redislabs.com:1337' \
   -e EXPIRE_CACHE='1' \
-  -e USER_AGENT='lustpress/9.1.11 rustc/1.96.0' \
+  -e USER_AGENT='lustpress/9.1.12 rustc/1.96.0' \
   -e ENABLE_DEBUG_LOG=false \
   -e TOKIO_WORKER_THREADS='2' \
   -e MALLOC_ARENA_MAX='2' \
@@ -204,6 +204,7 @@ The solver logic lives in [`src/fetch.rs`](src/fetch.rs). If Pornhub changes its
 > Upstream sites such as PornHub frequently block, rate-limit, or challenge datacenter and local ISP IPs. `PROXY_URL` is **optional** — omit it for direct connections, or set it to route all upstream traffic through a residential/ISP proxy without running a host-wide VPN.
 
 - **Protocol-agnostic single URL**: Supports `http://`, `https://`, `socks5://`, and `socks5h://` (recommended when local ISP DNS blocks target domains, since `socks5h` resolves DNS on the proxy side).
+- **Adaptive fallback to direct HTTP**: If `PROXY_URL` becomes unreachable, times out, or returns `407 Proxy Authentication Required`, requests automatically fall back to direct HTTP with a 60s cooldown and resume proxy routing once it recovers.
 - **Flexible addressing & auth**: Works with IP addresses or hostnames, with or without `username:password@` credentials.
 - **Credential masking**: Startup logs automatically redact embedded passwords (`http://user:*****@host:port`).
 - **Built-in exit verification**: All scraper requests and the `GET /` location check (`ipwho.is`) route through the proxy, so `server` in `GET /` reflects the proxy's exit location.
