@@ -72,14 +72,14 @@ Some tests may fail in CI environments because certain websites restrict or bloc
 
 | Site       | Status                                                                                                                                                                  | Get   | Search | Random | Related |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | ------ | ------- |
-| `pornhub`  | [![pornhub](https://github.com/sinkaroid/lustpress/workflows/Pornhub%20test/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/pornhub.yml)           | `Yes` | `Yes`  | `Yes`  | `Yes`   |
-| `xnxx`     | [![xnxx](https://github.com/sinkaroid/lustpress/workflows/Xnxx%20test/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/xnxx.yml)                    | `Yes` | `Yes`  | `Yes`  | `Yes`   |
-| `redtube`  | [![redtube](https://github.com/sinkaroid/lustpress/workflows/Redtube%20test/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/redtube.yml)           | `Yes` | `Yes`  | `Yes`  | `Yes`   |
-| `xvideos`  | [![xvideos](https://github.com/sinkaroid/lustpress/workflows/Xvideos%20test/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/xvideos.yml)           | `Yes` | `Yes`  | `Yes`  | `Yes`   |
-| `xhamster` | [![xhamster](https://github.com/sinkaroid/lustpress/workflows/Xhamster%20test/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/xhamster.yml)        | `Yes` | `Yes`  | `Yes`  | `Yes`   |
-| `youporn`  | [![youporn](https://github.com/sinkaroid/lustpress/workflows/Youporn%20test/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/youporn.yml)           | `Yes` | `Yes`  | `Yes`  | `Yes`   |
-| `eporner`  | [![Eporner test](https://github.com/sinkaroid/lustpress/actions/workflows/eporner.yml/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/eporner.yml) | `Yes` | `Yes`  | `Yes`  | `Yes`   |
-| `txxx`     | [![Txxx test](https://github.com/sinkaroid/lustpress/actions/workflows/txxx.yml/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/txxx.yml)          | `Yes` | `Yes`  | `Yes`  | `Yes`   |
+| `pornhub`  | [![Test Scraper](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml) | `Yes` | `Yes`  | `Yes`  | `Yes`   |
+| `xnxx`     | [![Test Scraper](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml) | `Yes` | `Yes`  | `Yes`  | `Yes`   |
+| `redtube`  | [![Test Scraper](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml) | `Yes` | `Yes`  | `Yes`  | `Yes`   |
+| `xvideos`  | [![Test Scraper](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml) | `Yes` | `Yes`  | `Yes`  | `Yes`   |
+| `xhamster` | [![Test Scraper](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml) | `Yes` | `Yes`  | `Yes`  | `Yes`   |
+| `youporn`  | [![Test Scraper](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml) | `Yes` | `Yes`  | `Yes`  | `Yes`   |
+| `eporner`  | [![Test Scraper](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml) | `Yes` | `Yes`  | `Yes`  | `Yes`   |
+| `txxx`     | [![Test Scraper](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml/badge.svg)](https://github.com/sinkaroid/lustpress/actions/workflows/test-scraper.yml) | `Yes` | `Yes`  | `Yes`  | `Yes`   |
 
 ## Prerequisites
 

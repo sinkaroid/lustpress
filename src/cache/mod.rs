@@ -93,7 +93,7 @@ impl CacheService {
                 sanitize_url_credentials(url, "redis://[redacted]")
             );
             let mut cfg = RedisConfig::from_url(url);
-            let mut pool_cfg = deadpool_redis::PoolConfig::new(16);
+            let mut pool_cfg = deadpool_redis::PoolConfig::new(4);
             pool_cfg.timeouts.wait = Some(Duration::from_secs(3));
             pool_cfg.timeouts.recycle = Some(Duration::from_secs(2));
             cfg.pool = Some(pool_cfg);

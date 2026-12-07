@@ -382,11 +382,9 @@ impl FetchService {
         Ok(final_cookies)
     }
 
-    pub async fn fetch_body(&self, url: &str) -> Result<Vec<u8>, AppError> {
-        if let Some(cached) = self.cache.get(url).await {
-            return Ok(cached);
-        }
-
+    /// Fetches raw upstream response bytes (bypassing cache) using zero-copy `Bytes`,
+    /// automatically handling PornHub challenge detection and cookie re-authentication.
+    pub async fn fetch_raw_uncached(&self, url: &str) -> Result<axum::body::Bytes, AppError> {
         let is_pornhub = url.contains("pornhub.com");
         let ph_cookies = if is_pornhub {
             Some(self.get_pornhub_cookies().await?)
@@ -424,13 +422,11 @@ impl FetchService {
         let bytes = res
             .bytes()
             .await
-            .map_err(|e| AppError::Internal(e.to_string()))?
-            .to_vec();
+            .map_err(|e| AppError::Internal(e.to_string()))?;
 
         // Check if Pornhub challenge appeared on target video page (zero-allocation byte window check)
         if is_pornhub && has_ph_challenge(&bytes) {
             info!("Pornhub challenge on target page. Re-authenticating...");
-            // Invalidate cookies
             {
                 let mut guard = self.ph_cookies.write().await;
                 *guard = None;
@@ -453,17 +449,54 @@ impl FetchService {
                 });
             }
 
-            let retry_bytes = retry_res
+            return retry_res
                 .bytes()
                 .await
-                .map_err(|e| AppError::Internal(e.to_string()))?
-                .to_vec();
-            self.cache.set(url, &retry_bytes).await;
-            return Ok(retry_bytes);
+                .map_err(|e| AppError::Internal(e.to_string()));
         }
 
-        self.cache.set(url, &bytes).await;
         Ok(bytes)
+    }
+
+    /// Cache-first parsed response helper storing serialized JSON (`v2:*`) instead of raw HTML,
+    /// dropping the raw response buffer before serialization and cache writes.
+    pub async fn fetch_parsed<T, F>(
+        &self,
+        cache_key: &str,
+        url: &str,
+        parse_fn: F,
+    ) -> Result<T, AppError>
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
+        F: FnOnce(&[u8]) -> Result<T, AppError>,
+    {
+        let cacheable = !url.contains("/random") && !cache_key.contains("/random");
+        if cacheable
+            && let Some(cached) = self.cache.get(cache_key).await
+            && let Ok(parsed) = serde_json::from_slice::<T>(&cached)
+        {
+            return Ok(parsed);
+        }
+
+        let raw_bytes = self.fetch_raw_uncached(url).await?;
+        let parsed = parse_fn(&raw_bytes)?;
+        drop(raw_bytes);
+
+        if cacheable && let Ok(json_bytes) = serde_json::to_vec(&parsed) {
+            self.cache.set(cache_key, &json_bytes).await;
+        }
+
+        Ok(parsed)
+    }
+
+    pub async fn fetch_body(&self, url: &str) -> Result<Vec<u8>, AppError> {
+        if let Some(cached) = self.cache.get(url).await {
+            return Ok(cached);
+        }
+
+        let bytes = self.fetch_raw_uncached(url).await?;
+        self.cache.set(url, &bytes).await;
+        Ok(bytes.to_vec())
     }
 }
 
@@ -659,5 +692,111 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         assert!(!fetch.is_proxy_in_cooldown());
+    }
+
+    #[tokio::test]
+    async fn test_fetch_parsed_caches_json_isolates_keys_and_skips_random() {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+        struct VideoOut {
+            kind: String,
+            raw: String,
+        }
+
+        #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+        struct ListOut {
+            items: Vec<String>,
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_bg = Arc::clone(&hits);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                hits_bg.fetch_add(1, Ordering::Relaxed);
+                let mut buf = [0_u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n<html>ok!>")
+                    .await;
+            }
+        });
+
+        let direct = reqwest::Client::builder().build().unwrap();
+        let cache = CacheService::new(64 * 1024, 1, None, false).unwrap();
+        let fetch = FetchService::new(direct, None, cache, "test-ua".to_string());
+
+        let watch_url = format!("http://{addr}/watch/123");
+        let video_key = format!("v2:video:{watch_url}");
+        let list_key = format!("v2:list:{watch_url}");
+
+        let parse_count = Arc::new(AtomicUsize::new(0));
+
+        // 1. Cold fetch for VideoOut -> 1 HTTP + 1 parse
+        let pc = Arc::clone(&parse_count);
+        let v1: VideoOut = fetch
+            .fetch_parsed(&video_key, &watch_url, move |b| {
+                pc.fetch_add(1, Ordering::Relaxed);
+                Ok(VideoOut {
+                    kind: "video".to_string(),
+                    raw: String::from_utf8_lossy(b).into_owned(),
+                })
+            })
+            .await
+            .unwrap();
+        assert_eq!(v1.raw, "<html>ok!>");
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        assert_eq!(parse_count.load(Ordering::Relaxed), 1);
+
+        // 2. Warm cache hit for VideoOut -> 0 extra HTTP and 0 extra parse!
+        let pc2 = Arc::clone(&parse_count);
+        let v2: VideoOut = fetch
+            .fetch_parsed(&video_key, &watch_url, move |_| {
+                pc2.fetch_add(1, Ordering::Relaxed);
+                Err(AppError::Internal("should not re-parse on hit".to_string()))
+            })
+            .await
+            .unwrap();
+        assert_eq!(v1, v2);
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        assert_eq!(parse_count.load(Ordering::Relaxed), 1);
+
+        // 3. Separate namespace v2:list on identical URL must NOT collide with v2:video
+        let pc3 = Arc::clone(&parse_count);
+        let l1: ListOut = fetch
+            .fetch_parsed(&list_key, &watch_url, move |b| {
+                pc3.fetch_add(1, Ordering::Relaxed);
+                Ok(ListOut {
+                    items: vec![String::from_utf8_lossy(b).into_owned()],
+                })
+            })
+            .await
+            .unwrap();
+        assert_eq!(l1.items, vec!["<html>ok!>"]);
+        assert_eq!(hits.load(Ordering::Relaxed), 2);
+        assert_eq!(parse_count.load(Ordering::Relaxed), 2);
+
+        // 4. /random URL never hits cache
+        let random_url = format!("http://{addr}/random");
+        let random_key = format!("v2:video:{random_url}");
+        for expected in 3..=4 {
+            let pcr = Arc::clone(&parse_count);
+            let _: VideoOut = fetch
+                .fetch_parsed(&random_key, &random_url, move |b| {
+                    pcr.fetch_add(1, Ordering::Relaxed);
+                    Ok(VideoOut {
+                        kind: "random".to_string(),
+                        raw: String::from_utf8_lossy(b).into_owned(),
+                    })
+                })
+                .await
+                .unwrap();
+            assert_eq!(hits.load(Ordering::Relaxed), expected);
+            assert_eq!(parse_count.load(Ordering::Relaxed), expected);
+        }
     }
 }

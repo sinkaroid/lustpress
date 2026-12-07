@@ -27,6 +27,65 @@ pub fn build_xnxx_url(id: &str) -> String {
     }
 }
 
+pub async fn fetch_get(state: &AppState, id: &str) -> Result<VideoResponse, AppError> {
+    let url = build_xnxx_url(id);
+    let cache_key = format!("v2:video:{url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &url, parse::parse_xnxx_get)
+        .await
+}
+
+pub async fn fetch_search(
+    state: &AppState,
+    key: &str,
+    page: u32,
+) -> Result<SearchResponse, AppError> {
+    let encoded_key = encode_query(key);
+    let url = if page <= 1 {
+        format!("https://www.xnxx.com/search/{encoded_key}")
+    } else {
+        format!("https://www.xnxx.com/search/{encoded_key}/{page}")
+    };
+    let cache_key = format!("v2:list:{url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &url, |b| parse::parse_xnxx_search(b, &url))
+        .await
+}
+
+pub async fn fetch_related(state: &AppState, id: &str) -> Result<SearchResponse, AppError> {
+    let url = build_xnxx_url(id);
+    let cache_key = format!("v2:list:{url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &url, |b| parse::parse_xnxx_related(b, &url))
+        .await
+}
+
+/// Fetches and parses a random video from XNXX's `/search/random/random` feed.
+pub async fn fetch_random_video(state: &AppState) -> Result<VideoResponse, AppError> {
+    let random_url = "https://www.xnxx.com/search/random/random";
+    // Note: random_url intentionally contains "/random", bypassing cache cleanly on every call
+    let list_key = format!("v2:list:{random_url}");
+    let search_res: SearchResponse = state
+        .fetch
+        .fetch_parsed(&list_key, random_url, |b| {
+            parse::parse_xnxx_search(b, random_url)
+        })
+        .await?;
+
+    if search_res.data.is_empty() {
+        return Err(AppError::Scraper(
+            "No videos found on random page".to_string(),
+        ));
+    }
+
+    let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % search_res.data.len();
+    let random_item = &search_res.data[idx];
+    fetch_get(state, &random_item.id).await
+}
+
 pub async fn get_handler(
     State(state): State<AppState>,
     SafeQuery(query): SafeQuery<IdQuery>,
@@ -34,10 +93,7 @@ pub async fn get_handler(
     if !is_valid_id(&query.id) {
         return Err(AppError::Validation("Invalid video ID format".to_string()));
     }
-    let url = build_xnxx_url(&query.id);
-    let body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_xnxx_get(&body)?;
-    Ok(Json(res))
+    Ok(Json(fetch_get(&state, &query.id).await?))
 }
 
 pub async fn search_handler(
@@ -50,17 +106,7 @@ pub async fn search_handler(
         ));
     }
     let page: u32 = query.page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-    let encoded_key = encode_query(&query.key);
-
-    let url = if page <= 1 {
-        format!("https://www.xnxx.com/search/{encoded_key}")
-    } else {
-        format!("https://www.xnxx.com/search/{encoded_key}/{page}")
-    };
-
-    let body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_xnxx_search(&body, &url)?;
-    Ok(Json(res))
+    Ok(Json(fetch_search(&state, &query.key, page).await?))
 }
 
 pub async fn related_handler(
@@ -70,30 +116,7 @@ pub async fn related_handler(
     if !is_valid_id(&query.id) {
         return Err(AppError::Validation("Invalid video ID format".to_string()));
     }
-    let url = build_xnxx_url(&query.id);
-    let body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_xnxx_related(&body, &url)?;
-    Ok(Json(res))
-}
-
-/// Fetches and parses a random video from XNXX's `/search/random/random` feed.
-pub async fn fetch_random_video(state: &AppState) -> Result<VideoResponse, AppError> {
-    let random_url = "https://www.xnxx.com/search/random/random";
-    let body = state.fetch.fetch_body(random_url).await?;
-    let search_res = parse::parse_xnxx_search(&body, random_url)?;
-
-    if search_res.data.is_empty() {
-        return Err(AppError::Scraper(
-            "No videos found on random page".to_string(),
-        ));
-    }
-
-    let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % search_res.data.len();
-    let random_item = &search_res.data[idx];
-
-    let url = build_xnxx_url(&random_item.id);
-    let video_body = state.fetch.fetch_body(&url).await?;
-    parse::parse_xnxx_get(&video_body)
+    Ok(Json(fetch_related(&state, &query.id).await?))
 }
 
 pub async fn random_handler(
