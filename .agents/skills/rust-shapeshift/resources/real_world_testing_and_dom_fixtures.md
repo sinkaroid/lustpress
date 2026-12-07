@@ -84,17 +84,17 @@ Scraper and pruning unit tests must enforce symmetrical positive and negative ve
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
-// Canonical production selectors compiled once via LazyLock
-static SEL_CONTAINER: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("div.gallery_right").unwrap());
-static SEL_TITLE: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("div.info h1, h2.g_title").unwrap());
-static SEL_THUMB: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("div.gallery_thumb img").unwrap());
-static SEL_PAGES: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("span.i_text.pages").unwrap());
-static SEL_TAGS: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("a.tag_btn").unwrap());
+// Canonical production selectors compiled once without .unwrap()/panic!(); assert .is_some() in #[cfg(test)]
+static SEL_CONTAINER: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("div.gallery_right").ok());
+static SEL_TITLE: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("div.info h1, h2.g_title").ok());
+static SEL_THUMB: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("div.gallery_thumb img").ok());
+static SEL_PAGES: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("span.i_text.pages").ok());
+static SEL_TAGS: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("a.tag_btn").ok());
 
 /// Pre-parse slice boundary eliminating 80%+ DOM AST allocations
 pub fn prune_gallery_html(html: &str) -> &str {
@@ -247,22 +247,22 @@ pub struct ScrapedPayload {
     pub page_count: u32,
 }
 
-static SEL_TITLE: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("div.info h1, meta[property='og:title']").unwrap());
-static SEL_COVER: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("div.gallery_thumb img, .cover img").unwrap());
-static SEL_PAGES: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("span.i_text.pages").unwrap());
+static SEL_TITLE: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("div.info h1, meta[property='og:title']").ok());
+static SEL_COVER: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("div.gallery_thumb img, .cover img").ok());
+static SEL_PAGES: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("span.i_text.pages").ok());
 
 pub fn parse_gallery_adaptive(raw_html: &str) -> Option<ScrapedPayload> {
-    // 1. FAST PATH: Slice HTML string (cuts 80%+ AST memory overhead)
+    // 1. FAST PATH: Slice HTML string cleanly (cuts 80%+ AST memory overhead)
     let end_pos = raw_html
         .find("<div id=\"related\"")
         .or_else(|| raw_html.find("<footer"))
         .or_else(|| raw_html.find("id=\"footer\""))
         .unwrap_or(raw_html.len());
 
-    let pruned = &raw_html[..end_pos];
+    let pruned = raw_html.get(..end_pos).unwrap_or(raw_html);
     let fast_doc = Html::parse_document(pruned);
     let extracted = extract_domain_fields(&fast_doc);
 
@@ -352,12 +352,13 @@ Applications built on Inertia.js pass full view-model state through HTML root at
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
-static SEL_INERTIA: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("div#app[data-page]").unwrap());
+static SEL_INERTIA: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("div#app[data-page]").ok());
 
 pub fn extract_inertia_view_model(doc: &Html) -> Option<String> {
-    doc.select(&SEL_INERTIA)
-        .next()
+    SEL_INERTIA
+        .as_ref()
+        .and_then(|s| doc.select(s).next())
         .and_then(|el| el.value().attr("data-page"))
         .map(|raw| html_escape::decode_html_entities(raw).to_string())
 }

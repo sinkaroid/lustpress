@@ -175,6 +175,7 @@ libc = "0.2"
 #[inline]
 pub fn trim_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `libc::malloc_trim(0)` is thread-safe in glibc and takes a valid pad size.
     unsafe {
         libc::malloc_trim(0);
     }

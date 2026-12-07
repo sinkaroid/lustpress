@@ -68,6 +68,7 @@ impl SharedMemoryBuffer {
 
         file.set_len(size_bytes as u64)?;
 
+        // SAFETY: File length was just set to `size_bytes`; exclusive external writer invariant is upheld by caller.
         let mmap = unsafe { MmapOptions::new().map_mut(&file)? };
 
         Ok(Self { mmap })

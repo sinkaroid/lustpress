@@ -70,6 +70,7 @@ use std::ffi::CString;
 pub fn trigger_heap_dump(filename: &str) -> Result<(), String> {
     let c_str = CString::new(filename).map_err(|e| e.to_string())?;
 
+    // SAFETY: `c_str` is a valid NUL-terminated `CString` remaining alive across the `prof.dump` mallctl write.
     unsafe {
         // Advance jemalloc internal epoch to refresh metrics
         epoch::advance().map_err(|e| format!("Epoch advance failed: {e:?}"))?;

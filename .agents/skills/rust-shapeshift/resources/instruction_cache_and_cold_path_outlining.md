@@ -45,6 +45,7 @@ pub fn process_packet_clean(header: &[u8], payload: &[u8]) -> Result<(), Error> 
     }
 
     // HOT PATH: Kept contiguous in memory. Zero cold instructions in L1I!
+    // SAFETY: `header.len() >= 16` invariant verified above before entering unchecked fast path.
     unsafe { process_packet_hot(header, payload) }
 }
 

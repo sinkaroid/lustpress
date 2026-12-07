@@ -17,12 +17,12 @@ This document defines the engineering standards, architecture, and verification 
 ## 2. Engineering Rules
 
 1. **Zero-Panic, Checked Slicing & Lint Discipline**:
-   - `#![deny(clippy::unwrap_used, clippy::expect_used)]` is enforced in `src/lib.rs` and `src/main.rs` (only `#[cfg(test)]` modules may `#[allow(...)]`; target `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::undocumented_unsafe_blocks))]` at crate roots so rules are compiler-verified). Propagate errors via `Result<T, AppError>` or safe fallbacks.
-   - Do **not** work around `unwrap_used`/`expect_used` by writing `match ... { Ok(v) => v, Err(e) => panic!(...) }` in runtime code. For new static regexes/CSS selectors or fallible init, prefer fallible initialization (`Option`/`Result` verified in unit tests) or compile-time-checked definitions.
-   - **Checked Indexing & Safe Slicing**: Never use unchecked vector/slice indexing (`vec[i]`, `&s[start..end]`) on dynamic or parsed input without an explicit bounds and UTF-8 boundary guarantee (`is_char_boundary`); prefer `.get(i)`, `.get(start..end)`, `.first()`, or `.split_once()`.
+   - `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::undocumented_unsafe_blocks, clippy::indexing_slicing, clippy::string_slice, clippy::clone_on_ref_ptr))]` is enforced in `src/lib.rs`, `src/main.rs`, and `src/bin/*.rs` (keeping `#[cfg(test)]` free of repetitive `#[allow(...)]`). Propagate errors via `Result<T, AppError>` or safe fallbacks.
+   - Do **not** work around `unwrap_used`/`expect_used` by writing `match ... { Ok(v) => v, Err(e) => panic!(...) }` in runtime code. For new static regexes/CSS selectors or fallible init, use `Option`/`Result` helpers (`static_selector`, `static_regex`, verified `is_some()` in unit tests) or compile-time-checked definitions.
+   - **Checked Indexing & Safe Slicing**: Never use unchecked vector/slice indexing (`vec[i]`, `&s[start..end]`) on dynamic or parsed input (`clippy::indexing_slicing`, `clippy::string_slice`); prefer `.get(i)`, `.get(start..end)`, `.first()`, `.split_once()`, `.starts_with()`, or `slice_utf8_clamped`.
    - Keep `is_valid_id` consistent across REST and GraphQL handlers for slug-based providers (`pornhub`, `xnxx`, `redtube`, `xvideos`, `xhamster`, `youporn`): allow single `.` (needed by `xvideos` IDs such as `video.xxx/slug`) while blocking `..`, `./`, `/.`, leading/trailing `.`, and query-injection characters. (`eporner` uses `clean_eporner_id`; `txxx` enforces numeric `u64`.)
 2. **Idiomatic Ownership, Async Safety & Typed Schemas (Anti-Slop)**:
-   - **Borrow Before `.clone()`**: Pass `&T` / `&str` references or consume owned collections with `into_iter()` in loops and parsers; restrict `.clone()` to cheap `Arc` / `CacheService` handles or genuinely independent owned output fields.
+   - **Borrow Before `.clone()`**: Pass `&T` / `&str` references or consume owned collections with `into_iter()`/`take_random_item` in loops and parsers; write `Arc::clone(&x)` for shared handles (`clippy::clone_on_ref_ptr`).
    - **Strict `unsafe` + `// SAFETY:`**: Reserve `unsafe` strictly for unavoidable OS/C FFI (`libc::prctl`, `libc::malloc_trim`), never as a borrow-checker shortcut, and place an explicit `// SAFETY:` comment above every `unsafe` block stating its invariants (`clippy::undocumented_unsafe_blocks`).
    - **Async Reactor Isolation**: Never hold `std::sync::Mutex` / `std::sync::RwLock` guards across `.await` points, and never run blocking OS/FFI, filesystem, or heavy synchronous CPU/compression work directly on Tokio worker threads (`tokio::task::spawn_blocking` only).
    - **Typed Structs Over `serde_json::Value`**: Model known upstream/downstream schemas with explicit structs and custom `serde` helpers or `#[serde(untagged)]` enums (e.g., `deserialize_opt_string_seq_or_map` for PHP sparse maps vs arrays) rather than returning raw `serde_json::Value` / `serde_json::json!()` for fixed contracts.
@@ -69,6 +69,8 @@ cargo test --locked
 # 4. Verify locked release build
 cargo build --release --locked
 ```
+
+> Also verify uncached endpoints (`/random` + fresh distinct IDs) in live smoke checks alongside unit tests before claiming steady-state RSS numbers or upstream schema stability.
 
 ---
 
