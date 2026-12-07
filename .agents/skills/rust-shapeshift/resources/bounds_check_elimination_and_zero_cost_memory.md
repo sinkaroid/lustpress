@@ -120,3 +120,12 @@ pub fn collect_local_headers() -> ArrayVec<&'static str, 8> {
 - [ ] Eliminated zero-fill buffers (`vec![0; N]`) on network/file read targets.
 - [ ] Used `std::mem::take` or `std::mem::replace` to avoid cloning during struct state shifts.
 - [ ] Substituted small fixed-bound heap vectors with stack-allocated `ArrayVec`.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Iterator / `.chunks_exact()` BCE** | Eliminates panic branches and unlocks LLVM auto-vectorization with 100% safe Rust | Slightly less obvious for complex random-access algorithms | Always prefer on hot byte/slice loops; use `get_unchecked` only with proven benchmarks |
+| **`MaybeUninit` / `std::mem::take`** | Removes `vec![0; N]` zeroing tax and avoids cloning when moving fields | `MaybeUninit` requires `unsafe` soundness discipline (`assume_init` after exact write) | Use `std::mem::take` everywhere; restrict `MaybeUninit` to verified I/O/ring-buffer hot paths |

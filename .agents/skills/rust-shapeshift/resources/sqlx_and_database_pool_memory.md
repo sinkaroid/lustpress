@@ -154,3 +154,11 @@ pub fn configure_connect_options(database_url: &str) -> Result<PgConnectOptions,
 - [ ] Database pool `max_connections` is capped according to core counts (typically 5–15 per pod).
 - [ ] Set `acquire_timeout` to fail fast (<3s) rather than letting Tokio worker tasks queue up indefinitely.
 - [ ] Hardened `statement_cache_capacity` on dynamic SQL workloads.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`.fetch()` Row Streaming + Bounded Pool (`5–15`)** | Constant O(1) memory on large result sets and avoids DB connection exhaustion | Holding a streaming DB transaction open longer keeps locks/connections busy | Use `.fetch()` for large exports/reports; `.fetch_all()` is fine for small paginated queries (`LIMIT 20`) |

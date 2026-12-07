@@ -1,6 +1,6 @@
 [package]
 name = "lustpress"
-version = "9.1.14"
+version = "9.1.15"
 edition = "2024"
 rust-version = "1.96.0"
 default-run = "lustpress"

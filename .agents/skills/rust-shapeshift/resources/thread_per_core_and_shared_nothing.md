@@ -147,3 +147,11 @@ async fn handle_connection_locally(mut socket: tokio::net::TcpStream) {
 | **Tail Latency (p99.99)** | Millisecond-level jitter spikes | **Deterministic microsecond range** |
 | **Core Scalability** | Diminishing returns past 32 cores | **Linear scaling up to 128+ cores** |
 | **Memory Allocation** | Global allocator lock contention | Core-local arenas (zero lock contention) |
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **CPU-Pinned Thread-Per-Core + `SO_REUSEPORT`** | Near-linear scaling, >98% L1/L2 hit rate, zero work-stealing contention | **Severe head-of-line blocking** if one core gets a slow task; incompatible with standard `tokio::spawn` work-stealing ecosystem | Use for specialized shared-nothing network proxies/DBs (`monoio`/`glommio`); **skip** for general Axum/Reqwest microservices |

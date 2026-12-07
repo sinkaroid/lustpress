@@ -183,3 +183,11 @@ impl TrueDisruptorRing {
      - **Exponential Backoff** (`std::hint::spin_loop` ➔ `thread::yield_now` ➔ async sleep).
 3. **Batch Draining**:
    - Consumers should drain items in batches (e.g. 64–256 items at a time) to amortize atomic synchronization overhead and optimize CPU L1 cache throughput.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Bounded `rtrb` (SPSC) / `ArrayQueue` (MPMC)** | Zero heap allocation per message and predictable cache-line latency | Fixed capacity drops/rejects under backpressure; busy-spin consumes 100% core | Use for high-frequency telemetry/audio/order pipelines; use `tokio::sync::mpsc` for normal async I/O |

@@ -144,3 +144,11 @@ impl RegisteredMemoryPool {
 1. **Kernel Version Guard**: Always assert kernel version $\ge$ 5.10 at runtime; older kernels contained security bugs in SQPOLL privilege escalation.
 2. **Buffer Pinning Discipline**: Since the kernel accesses memory asynchronously via pointers in the SQ, buffers submitted to `io_uring` must **never be moved, resized, or dropped** until the matching Completion Queue Entry (CQE) is reaped. Use pinned types or pool-allocated owned buffers.
 3. **Graceful SQPOLL Fallback**: If the host environment forbids unprivileged `CAP_SYS_ADMIN` or `CAP_SYS_NICE`, catch the initialization error and fall back to normal `io_uring_enter()` submission or standard `epoll`.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`io_uring` + `SQPOLL` + Registered Buffers** | Eliminates syscall/context-switch walls at extreme IOPS/PPS | Requires Linux >= 5.10, often blocked by default Docker/K8s seccomp profiles, requires pinned buffer lifetimes, `SQPOLL` burns a kernel CPU core | Use on dedicated Linux bare-metal/VM I/O engines; **skip** in standard Docker/K8s or portable cross-platform apps (use standard Tokio `epoll`) |

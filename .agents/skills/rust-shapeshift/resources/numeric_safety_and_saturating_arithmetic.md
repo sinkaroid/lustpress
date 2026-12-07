@@ -122,3 +122,11 @@ pub fn sort_latencies(latencies: &mut [f64]) {
 3. Use `checked_*` for monetary balances, slice indexing math, and memory allocations.
 4. Always use `TryFrom` for narrowing integer casts.
 5. Sort floating-point metrics using `.sort_by(f64::total_cmp)`.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`saturating_*` / `checked_*` / `TryFrom` / `total_cmp`** | Eliminates wrap-around bugs, panic crashes, and silent `as` truncation | Slightly more verbose than `+` / `as`; `saturating_*` clamps instead of reporting overflow error | Use `checked_*`/`TryFrom` for money, lengths, and indices; `saturating_*` for counters/timers |

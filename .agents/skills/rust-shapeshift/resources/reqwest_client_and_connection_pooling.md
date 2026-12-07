@@ -21,18 +21,14 @@ pub fn create_shared_http_client(user_agent: &str) -> reqwest::Client {
 
     reqwest::Client::builder()
         .default_headers(default_headers)
-        // 1. Connection Pool Bounding
-        .pool_idle_timeout(Duration::from_secs(90))
-        .pool_max_idle_per_host(10)
-        // 2. TCP Keepalive
+        // 1. TCP Keepalive (prevents silent idle connection drops behind NAT/containers)
         .tcp_keepalive(Duration::from_secs(60))
-        // 3. Global Hard Timeout
+        // 2. Global Hard Timeout (note: pool_idle_timeout(90s), gzip, deflate are reqwest defaults;
+        //    keep pool_max_idle_per_host at reqwest's default unless FD/host limits demand a cap—
+        //    clamping to 10 forces TCP+TLS handshakes on connection #11+ under burst concurrency)
         .timeout(Duration::from_secs(15))
-        // 4. Native Compression (saves network memory buffers)
-        .gzip(true)
-        .deflate(true)
         .build()
-        .expect("Failed to build shared HTTP client")
+        .unwrap_or_default()
 }
 ```
 
@@ -68,22 +64,22 @@ let location = match client
 
 ## 3. Selective Caching Policy (Preventing Cache Bloat)
 
-Never cache responses blindly. Certain endpoints (such as `/random` galleries or ephemeral queries) produce infinite unique keys that flood your cache and evict hot entries:
+Never cache or look up volatile endpoints blindly. Endpoints such as `/random` produce infinite unique outputs—checking `self.cache.get(url)` before checking `/random` wastes an entire Redis/Moka round-trip on a guaranteed cache miss:
 
 ```rust
 pub async fn fetch_body(&self, url: &str) -> Result<Vec<u8>, AppError> {
-    // 1. Check cache first
-    if let Some(cached) = self.cache.get(url).await {
-        return Ok(cached);
-    }
-
-    // 2. EXCLUDE random / volatile endpoints from cache insertion!
+    // 1. EXCLUDE random / volatile endpoints BEFORE touching cache (saves Redis GET round-trip!)
     if url.contains("/random") {
         let res = self.client.get(url).send().await?;
         return Ok(res.bytes().await?.to_vec());
     }
 
-    // 3. Cache deterministic endpoints
+    // 2. Check cache for deterministic endpoints
+    if let Some(cached) = self.cache.get(url).await {
+        return Ok(cached);
+    }
+
+    // 3. Fetch and cache only successful deterministic responses
     let res = self.client.get(url).send().await?;
     let bytes = res.bytes().await?.to_vec();
     self.cache.set(url, &bytes).await;
@@ -128,3 +124,12 @@ pub async fn check_upstream_challenge(mut res: Response) -> Result<bool, reqwest
     Ok(false)
 }
 ```
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Singleton Client + `tcp_keepalive` (Default Pool Limit)** | Reuses sockets/TLS sessions and stops silent NAT drops without throttling burst concurrency | Unbounded idle pool can hold many sockets if talking to thousands of distinct hosts | Always share one client; **do not** clamp `pool_max_idle_per_host(10)` unless host FD caps require it |
+| **Bypass Cache Lookup Before `/random`** | Eliminates wasted Redis/Moka `GET` round-trips on uncacheable routes | None for volatile endpoints | Always check `/random` exclusion before `self.cache.get(url)` |

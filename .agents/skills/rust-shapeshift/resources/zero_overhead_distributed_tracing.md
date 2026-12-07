@@ -107,3 +107,11 @@ pub fn record_transaction_span(account_id: u64, amount: u64) -> Span {
 - [ ] Removed all `#[instrument]` macros from loops, parser functions, and hot-path handlers.
 - [ ] Wrapped `stdout` / file loggers in `tracing_appender::non_blocking` with dedicated `WorkerGuard`.
 - [ ] Span fields avoid `format!` and use borrowed `&str` or numeric types (`u64`, `usize`).
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`release_max_level_info` + `non_blocking` Appender** | Zero runtime cost for stripped debug spans and avoids stdout blocking on Tokio workers | Debug/trace logs cannot be toggled dynamically in release builds; `non_blocking` can drop logs if `WorkerGuard` drops early or queue fills | Use `non_blocking` for high-QPS logging; skip `release_max_level_info` if ops teams need runtime `RUST_LOG=debug` in prod |

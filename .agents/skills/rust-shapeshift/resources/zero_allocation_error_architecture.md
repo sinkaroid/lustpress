@@ -128,3 +128,11 @@ impl IntoResponse for AppError {
 2. Are external library errors (`reqwest::Error`, `diesel::result::Error`) wrapped in `Box<...>`?
 3. Are frequent error messages constructed using `&'static str` or `format_compact!` instead of standard `format!`?
 4. Does `IntoResponse` serialize error payloads using borrowed `&str` references?
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Boxed Rare Errors + `&'static str` Messages** | Shrinks `Result<T, E>` on every happy-path return and prevents `format!` churn | Adds 1 heap alloc only when the rare boxed error actually triggers | Always keep `size_of::<AppError>() <= 32B` on hot request paths |

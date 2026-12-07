@@ -106,3 +106,11 @@ rustflags = ["-C", "target-cpu=x86-64-v3"] # Enables AVX, AVX2, BMI2, FMA
 - [ ] Switched high-throughput UTF-8 parsing to `simdutf8`.
 - [ ] Configured `target-cpu=x86-64-v3` (or equivalent microarchitecture) in `.cargo/config.toml` for container deployment.
 - [ ] Replaced scalar bit-twiddling on bulk payloads with 64-bit or vector aligned word slicing.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`memchr` / `simdutf8` / `target-cpu=x86-64-v3`** | Vectorizes scanning/UTF-8 validation 4x–10x faster than scalar loops | `target-cpu=x86-64-v3` **crashes with `SIGILL`** on older CPUs or ARM64 hosts! | Use portable `memchr`/`simdutf8` (runtime CPU dispatch) freely; only set `target-cpu` when target hardware is strictly known |

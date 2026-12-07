@@ -133,3 +133,12 @@ perf stat -e L1-icache-load-misses,L1-icache-loads,instructions,cycles ./target/
 ### Target Production Ratios
 * **L1I Miss Rate**: $\frac{\text{L1-icache-load-misses}}{\text{L1-icache-loads}} < \mathbf{0.5\%}$ (Ideal: $<0.1\%$).
 * **Instructions Per Cycle (IPC)**: $\frac{\text{instructions}}{\text{cycles}} > \mathbf{2.5}$ on modern x86_64 / Apple Silicon.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`#[cold]` / `#[inline(never)]` Outlining** | Keeps 32KB L1 I-cache hot for happy paths; reduces monomorphization bloat | Extra `call` instruction on error paths; premature `#[inline(never)]` hurts tiny helpers | Use on rare error/formatting branches inside hot loops; verify with `perf stat` L1I misses |
+| **`dyn Trait` vs Heavy Monomorphization** | Shrinks binary code size when 10+ concrete implementations exist | Adds vtable pointer indirection and blocks cross-call inlining | Use for cold/coarse plugin boundaries; keep generics/`enum_dispatch` on tight per-item loops |

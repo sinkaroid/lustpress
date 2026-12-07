@@ -124,3 +124,12 @@ fn handle_unlikely_reconnection_error(err: std::io::Error) {
 - [ ] Switched loop assignments to `.clone_from()` to prevent allocator thrashing.
 - [ ] Converted immutable vectors and strings to `Box<[T]>` and `Box<str>`.
 - [ ] Tagged rare error recovery routines with `#[cold]`.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`NonZero*` Niches & `Box<[T]>`** | Shrinks `Option<T>` / fixed slices (24B -> 16B) with zero runtime overhead | `Box<[T]>` cannot grow in-place without reallocating into `Vec` | Use `NonZero*` for IDs/ports/counts and `Box<[T]>` for immutable collections; skip if frequent `.push()` needed |
+| **Compile-Time `assert!(size_of::<T>() <= N)`** | Catches accidental stack/enum bloat immediately at compile time | Can break cross-platform builds (`32-bit` vs `64-bit`) if asserted for exact `usize` bytes | Use on hot cache/protocol structs; assert `<=` or guard pointer-width assumptions |

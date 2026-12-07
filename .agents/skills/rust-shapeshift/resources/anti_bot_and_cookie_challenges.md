@@ -137,3 +137,12 @@ impl AuthService {
     }
 }
 ```
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Headless-Free Algorithmic Solver** | Eliminates 500MB+ Chromium RSS and browser spawn latency | Breaks immediately if upstream obfuscates or rotates challenge JS | Use for deterministic JS/cookie challenges; skip if target uses behavioral CAPTCHA/TLS fingerprinting requiring residential proxy or user action |
+| **Single-Flight `RwLock` Cookie Cache + 64KB Early Break** | Prevents thundering-herd auth handshakes and avoids downloading full HTML twice | Stale cached cookie causes one retry round-trip on expiry | Use whenever multiple concurrent requests share upstream session cookies; skip for stateless public APIs |

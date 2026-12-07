@@ -154,3 +154,11 @@ Every external crate introduced can bring hidden threads, global statics, or bac
 - [ ] Idle RSS verified with `ps -o rss -p $(pgrep <bin>)` to be **sub-megabyte (down to ~50KB in continuous production)**.
 - [ ] Static `musl` binary produced with `x86_64-unknown-linux-musl`.
 - [ ] Ephemeral sockets closed immediately after processing (`Connection: close`).
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Koburi Pattern (`std::net` + `musl`)** | Sub-megabyte (~50KB–1MB) RSS, zero async runtime, tiny static binary | **Cannot multiplex thousands of slow concurrent I/O clients** without thread-per-connection explosion; `musl` lacks `malloc_trim` | Ideal for low-QPS sidecars, monitors, and CLI daemons; **skip** for public APIs, WebSockets, or high-concurrency scrapers |

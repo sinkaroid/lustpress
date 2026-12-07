@@ -2,7 +2,7 @@
 
 Tokio is a **cooperative asynchronous runtime**, not a preemptive one. Unlike runtimes with preemptive schedulers that can interrupt long-running tasks, a Tokio worker thread executes an asynchronous task continuously until that task voluntarily yields control at an `.await` boundary.
 
-If a worker thread runs heavy, synchronous CPU-bound logic (DOM parsing, large regex scans, decompression, or cryptography), that thread is **blocked**. The I/O reactor on that thread cannot process incoming TCP sockets, leading to severe latency spikes, socket timeouts, and degraded p99 metrics.
+If a worker thread runs heavy, synchronous CPU-bound logic (DOM parsing, large regex scans, gzip/zstd payload compression/decompression, `libc::malloc_trim(0)`, or cryptography), that thread is **blocked**. The I/O reactor on that thread cannot process incoming TCP sockets, leading to severe latency spikes, socket timeouts, and degraded p99 metrics.
 
 ---
 
@@ -120,5 +120,14 @@ pub fn spawn_event_loop_monitor() {
 |---|---|---|
 | Network I/O (`reqwest`, `redis`, TCP) | `.await` | Tokio Worker Pool |
 | Fast string slicing ($\le 100$ µs) | Direct inline execution | Tokio Worker Pool |
-| Medium DOM / JSON parsing (1ms–15ms) | `tokio::task::spawn_blocking` | Tokio Blocking Pool |
+| Medium DOM / JSON parsing or cache compression (>16 KiB) | `tokio::task::spawn_blocking` | Tokio Blocking Pool |
+| Opt-in periodic `libc::malloc_trim(0)` (`MALLOC_TRIM=true`) | `tokio::task::spawn_blocking` (never per-request) | Tokio Blocking Pool |
 | Massive batch CPU calculations | `rayon` inside `spawn_blocking` | Rayon Work-Stealing Pool |
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`tokio::task::spawn_blocking` / `rayon` Offload** | Keeps I/O reactor responsive and prevents health-check/p99 starvation | Thread handoff + owned data move (`'static`) adds ~microseconds overhead (counterproductive for tiny <100µs work) | Offload heavy DOM parses, sync compression (>16 KiB), and opt-in `malloc_trim`; keep tiny string slices inline |

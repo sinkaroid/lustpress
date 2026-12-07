@@ -133,3 +133,11 @@ impl BinaryFrameHeader {
    - Always run validation (`rkyv::access` or `zerocopy::FromBytes::ref_from_prefix`) before reading archived structs to ensure buffer bounds and alignment invariants hold. Never use unchecked transmutes.
 3. **Cache Storage**:
    - For high-concurrency Redis or RocksDB caches, store byte payloads encoded with `rkyv`. Workers retrieve the bytes and inspect cached structs with **zero deserialization CPU cost and zero heap memory duplication**.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`rkyv` / `zerocopy` Binary Framing** | 0ns in-place access directly from `&[u8]` without deserialization heap allocs | Binary format (not human-readable JSON), strict alignment/versioning coupling between writer and reader | Use for internal Redis caches, IPC, and binary protocols; keep JSON/`serde` for public HTTP REST APIs |

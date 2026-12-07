@@ -112,3 +112,11 @@ pub fn inspect_guest_memory(
 - [ ] Enabled `epoch_interruption(true)` or fuel metering on the `Engine`.
 - [ ] Watchdog task terminates runaway execution after deadline.
 - [ ] Zero-copy host reads directly access `memory.data()` bounds without vector cloning.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Wasmtime `ResourceLimiter` + Epoch Interruption** | Hard-caps untrusted guest linear RAM and stops infinite loops | Engine compilation + guest instantiation adds baseline memory & startup latency | Use when running untrusted user plugins; skip for trusted internal Rust code |

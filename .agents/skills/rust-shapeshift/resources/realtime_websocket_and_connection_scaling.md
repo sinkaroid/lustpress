@@ -1,4 +1,4 @@
-# Extreme Memory & Runtime Efficiency in Real-Time WebSockets
+# Optimal Memory & Runtime Efficiency in Real-Time WebSockets
 
 In real-time communication systems (chat gateways, live sports feeds, financial tickers, and notification hubs), scaling to 50,000–500,000 concurrent long-lived WebSocket connections presents entirely different memory constraints than short-lived stateless REST APIs.
 
@@ -249,3 +249,11 @@ net.ipv4.tcp_wmem = 4096 16384 4194304
 4. Are egress queues strictly bounded, dropping or disconnecting slow consumers via `try_send()`?
 5. Are client heartbeats monitored using a single centralized timer sweep instead of per-socket timers?
 6. Is `TCP_NODELAY` enabled to dispatch small push frames without Nagle algorithm buffering delays?
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **4KB Buffers + Single-Task Loop + `Bytes` Broadcast** | Scales to 50k–500k concurrent sockets within tight RAM budgets | Drops/disconnects slow consumers on bounded egress queue; requires tuning if messages legitimately exceed 4KB | Use for high-density chat/ticker hubs; size buffer ceiling to real max frame size |

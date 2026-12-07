@@ -87,27 +87,40 @@ static RE_IFELSE: LazyLock<Regex> =
 
 ---
 
-## 5. Zero-Cost Query Validation (`validator` Derive)
+## 5. Zero-Dependency Inline Query & ID Validation (Avoiding `validator` Bloat)
 
-Instead of runtime validation libraries (like Zod) that build heap schemas on each request, use `validator::Validate` derive macros.
-
-Validation executes as inline compile-time generated boolean checks with zero heap allocation when valid:
+Avoid pulling in `validator` + `validator_derive` just for simple query parameter checks—it adds macro compile overhead and triggers `proc-macro-error2` future-incompatibility warnings in modern Rust toolchains. Instead, write small, zero-allocation inline validators that match real upstream ID formats without breaking valid slugs (for example, allowing single `.` in IDs like `video.abc123/slug` while rejecting path traversal `..`, `./`, `/.`, leading/trailing `.`, and query/fragment injection characters):
 
 ```rust
-use axum::extract::Query;
-use validator::Validate;
-
-#[derive(serde::Deserialize, Validate)]
-pub struct SearchParams {
-    #[validate(length(min = 1, max = 100, message = "Query cannot be empty"))]
-    pub q: String,
-
-    #[validate(range(min = 1, max = 500, message = "Page out of bounds"))]
-    pub page: Option<u32>,
-}
-
-pub async fn search_handler(Query(params): Query<SearchParams>) -> Result<(), AppError> {
-    params.validate().map_err(|e| AppError::Validation(e.to_string()))?;
-    Ok(())
+pub fn is_valid_id(id: &str) -> bool {
+    let clean = id.trim();
+    if clean.is_empty() || clean.len() > 256 {
+        return false;
+    }
+    if clean.starts_with('.')
+        || clean.ends_with('.')
+        || clean.contains("..")
+        || clean.contains("./")
+        || clean.contains("/.")
+        || clean.contains('&')
+        || clean.contains('?')
+        || clean.contains('#')
+        || clean.contains('\\')
+        || clean.contains(' ')
+    {
+        return false;
+    }
+    clean
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/' | '.'))
 }
 ```
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Single-Pass Helpers & `LazyLock<Regex>`** | Removes dynamic regex compilation and date-crate bloat from hot loops | Hand-rolled string scans need thorough edge-case unit tests (UTF-8, whitespace) | Use everywhere in parsers & formatters; keep `Regex` only when pattern logic truly needs it |
+| **Inline Zero-Dep Validators (vs `validator` Crate)** | Zero macro bloat, avoids `proc-macro-error2` future-incompat warnings | Must carefully match real provider ID formats (e.g. single `.` in `video.id/slug`) | Always prefer inline helpers for query/ID validation; audit both REST and GraphQL callers |

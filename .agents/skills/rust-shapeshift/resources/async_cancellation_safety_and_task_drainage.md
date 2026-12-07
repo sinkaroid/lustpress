@@ -156,3 +156,12 @@ impl WorkerPool {
 2. Are `read_exact` and `write_all` operations shielded from arbitrary drop cancellations?
 3. Are background tasks tracked inside a `JoinSet` rather than detached `tokio::spawn` calls?
 4. Does the shutdown handler broadcast a `CancellationToken` and drain background tasks cleanly before exit?
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Cancellation-Safe `select!` + `JoinSet` Drainage** | Prevents silent partial-read/write data loss and dropped in-flight tasks on shutdown | Adds task tracking/channel plumbing and slightly higher code complexity | Use on all long-lived async servers, streaming pipelines, and stateful `tokio::select!` loops; skip on trivial single-shot CLI scripts |
+| **Decoupled Worker + `CancellationToken`** | Uninterruptible I/O finishes cleanly during rolling deploys | Delays process exit until active tasks drain (must stay within K8s `terminationGracePeriodSeconds`) | Use for graceful shutdown in HTTP/gRPC/queue services; skip for stateless ephemeral tasks |

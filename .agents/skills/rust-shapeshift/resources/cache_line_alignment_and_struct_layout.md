@@ -119,3 +119,12 @@ impl WorkerStats {
 2. Has `std::mem::size_of::<T>()` been audited against theoretical minimum field sizes?
 3. Are multi-threaded hot atomic counters padded to 64 bytes using `#[repr(align(64))]`?
 4. Are `Newtype` wrappers marked with `#[repr(transparent)]`?
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Field Reordering (8B -> 1B)** | Eliminates silent padding bytes at zero runtime cost | Makes field grouping slightly less domain-ordered visually | Always apply to structs stored in large arrays/caches (`Vec<T>`, `Moka`) |
+| **`#[repr(align(64))]` Padding** | Eliminates multi-core false sharing on hot atomic counters | Inflates each struct to >=64 bytes (wasteful if stored in huge arrays) | Use only on contended per-core/shared atomics; skip on cold config structs or large dense collections |

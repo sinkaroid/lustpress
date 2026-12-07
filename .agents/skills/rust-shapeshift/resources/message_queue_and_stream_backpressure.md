@@ -123,3 +123,11 @@ pub fn create_kafka_consumer_config() -> ClientConfig {
 - [ ] Configured `queued.max.messages.kbytes` on Kafka consumers to prevent GBs of buffered records.
 - [ ] Offloaded heavy CPU decoding/parsing to `rayon` or `spawn_blocking` to avoid stalling the message ACK loop.
 - [ ] Ensured offset commits only happen after processing has completed, preventing silent message loss during task drainage.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Bounded Broker Prefetch + `mpsc` Pipeline** | Prevents consumers from buffering GBs of unacked messages into RAM | Setting prefetch too low (`1`) bottlenecks high-latency networks | Always tune prefetch (`basic_qos` / `queued.max.messages.kbytes`) + offload heavy decode to `spawn_blocking`/`rayon` before committing offsets |

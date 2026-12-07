@@ -133,3 +133,12 @@ pub async fn run_event_loop() {
 2. Use `std::mem::take(&mut value)` instead of `.clone()` to extract fields out of mutable references.
 3. For collections bounded by small $N$ ($\le 16$), use `ArrayVec<T, N>` to eliminate heap allocations entirely.
 4. Keep worker scratchpads alive across loop iterations and clear them with `.clear()`.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`.clone_from()` / `.clear()` Buffer Reuse** | Eliminates repeated `malloc`/`free` churn in loops | Retains peak buffer capacity (`shrink_to` needed if rare huge spikes occur) | Use inside tight request/parser loops; pair with max-capacity cap if spikes vary wildly |
+| **Stack-Only `ArrayVec<T, N>`** | Zero heap allocations for small fixed-bound lists | Increases stack frame / `Future` size; panics or errors if `N` exceeded | Use for small bounded items (`N <= 16`) outside huge async state machines; skip for unbounded inputs |

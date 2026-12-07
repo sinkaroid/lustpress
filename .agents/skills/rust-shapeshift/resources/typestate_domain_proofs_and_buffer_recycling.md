@@ -252,3 +252,11 @@ impl Drop for PooledBuffer {
 ```
 
 With `PooledBuffer`, frames borrow preallocated buffers and return them to the lock-free pool on drop without involving the OS heap allocator.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Affine Typestates & Constructive Domain Types** | Eliminates runtime state bugs and redundant checks at zero runtime cost | More generic type parameters/boilerplate in signatures | Use for critical protocol/auth lifecycles and validated IDs; keep simple enums for straightforward CRUD |

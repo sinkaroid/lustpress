@@ -143,3 +143,12 @@ static GLOBAL: MiMalloc = MiMalloc;
 - [ ] Injected `MALLOC_CONF="background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:1000"` in Docker container.
 - [ ] Added live diagnostic heap dump endpoint protected by administrative authorization.
 - [ ] Added DHAT heap assertion tests on latency-critical hot paths.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`tikv-jemallocator` (`dirty_decay_ms:1000`)** | Better multi-core scaling than `MALLOC_ARENA_MAX=2` while automatically purging unused pages asynchronously | Adds C build dependency, slightly larger binary, complicates `musl`/Windows cross-builds | Best upgrade when high-traffic glibc services leak RSS via arena fragmentation; skip on minimalist Koburi daemons or simple low-QPS apps |
+| **Live `jemalloc-ctl` Profiling + DHAT** | Pinpoints exact allocation call sites in production/CI | Small runtime profiling overhead when `prof_active:true` | Keep `prof_active:false` at rest and toggle on-demand behind admin auth |

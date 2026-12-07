@@ -21,7 +21,7 @@ pub static METRICS_VSZ: AtomicU64 = AtomicU64::new(0);
 pub static SYSTEM_TOTAL_MEM: AtomicU64 = AtomicU64::new(0);
 pub static SYSTEM_USED_MEM: AtomicU64 = AtomicU64::new(0);
 
-pub fn spawn_metrics_collector() {
+pub fn spawn_metrics_collector(malloc_trim_enabled: bool) {
     tokio::spawn(async move {
         let mut sys = sysinfo::System::new();
         let pid = sysinfo::Pid::from(std::process::id() as usize);
@@ -29,8 +29,10 @@ pub fn spawn_metrics_collector() {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;
 
-            // 1. Actively trim freed glibc heap pages back to the Linux kernel
-            crate::util::trim_memory();
+            // 1. Opt-in only: offload glibc heap trimming to blocking pool (never stall Tokio workers)
+            if malloc_trim_enabled {
+                let _ = tokio::task::spawn_blocking(crate::util::trim_memory).await;
+            }
 
             // 2. Measure Tokio Event Loop Lag
             measure_event_loop_lag();
@@ -121,9 +123,8 @@ pub async fn telemetry_middleware(req: Request<Body>, next: Next) -> Response {
     let key = format!("method=\"{method}\",path=\"{matched_path}\",status=\"{status}\"");
     record_request(&key, elapsed);
 
-    // Release unmapped heap pages
-    crate::util::trim_memory();
-
+    // NOTE: NEVER call libc::malloc_trim(0) inside per-request middleware!
+    // Doing so locks heap arenas and forces kernel page re-faults on every request.
     res
 }
 ```
@@ -168,3 +169,11 @@ pub async fn metrics_handler() -> impl IntoResponse {
     ([("Content-Type", "text/plain; version=0.0.4; charset=utf-8")], out)
 }
 ```
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Hand-Rolled Prometheus + `MatchedPath` + PID `sysinfo`** | Zero telemetry crate bloat and prevents unbounded metric label OOM | Manual text formatting can produce invalid Prometheus syntax if labels aren't escaped; **never call `malloc_trim` inside request middleware** | Use on memory-lean Axum services; gate optional `malloc_trim` behind `MALLOC_TRIM=true` + `spawn_blocking` |

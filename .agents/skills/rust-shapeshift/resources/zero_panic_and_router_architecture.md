@@ -102,3 +102,11 @@ pub async fn doc_handler() -> impl IntoResponse {
 }
 ```
 Zero disk I/O, zero runtime template engines, zero heap allocation.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`#![deny(clippy::unwrap_used, clippy::expect_used)]`** | Prevents worker thread panics and `panic = "abort"` process crashes | Requires explicit `match` / `ok_or` handling (use `cfg_attr(not(test), deny(...))` so tests stay ergonomic) | Enforce on all production server crates; keep `LazyLock` static selectors explicit or helper-wrapped |

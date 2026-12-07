@@ -157,3 +157,12 @@ pub fn parse_with_simd(mut raw_bytes: Vec<u8>) -> Result<MyStruct, AppError> {
 2. Has `serde_json::Value` been replaced with typed structs that extract only necessary fields?
 3. Is `serde_json::from_slice` used directly on `&[u8]` buffers?
 4. Are large outbound payloads serialized directly into reusable `BytesMut` writers?
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`#[serde(borrow)]` + `from_slice` + `BytesMut`** | Zero intermediate `String` allocs during deserialization | **Fails to borrow** if JSON string contains escaped characters (`"`, `
+`) unless typed as `Cow<'a, str>` | Always use `Cow<'a, str>` (not bare `&'a str`) with `#[serde(borrow)]` on JSON; use `from_slice` directly on `&[u8]` |
