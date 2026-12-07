@@ -112,6 +112,7 @@ impl RegisteredMemoryPool {
         let mut iovecs = Vec::with_capacity(chunk_count);
         for i in 0..chunk_count {
             iovecs.push(iovec {
+                // SAFETY: `i * chunk_size < total_size` stays strictly within `raw_memory` bounds and `raw_memory` remains pinned in `Self`.
                 iov_base: unsafe { raw_memory.as_mut_ptr().add(i * chunk_size) as *mut _ },
                 iov_len: chunk_size,
             });

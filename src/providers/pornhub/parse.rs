@@ -1,37 +1,42 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
 use crate::util::{
-    find_earliest_tag_marker, find_first_prioritized_tag_marker, second_to_minute, slice_head_meta,
-    slice_tag_window, static_selector,
+    elem_first, find_earliest_tag_marker, find_first_prioritized_tag_marker, second_to_minute,
+    select_all, select_first, slice_head_meta, slice_tag_window, static_selector,
 };
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
-static SEL_CANONICAL: LazyLock<Selector> =
+static SEL_CANONICAL: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("link[rel='canonical']"));
-static SEL_OG_TITLE: LazyLock<Selector> =
+static SEL_OG_TITLE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:title']"));
-static SEL_OG_IMAGE: LazyLock<Selector> =
+static SEL_OG_IMAGE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:image']"));
-static SEL_OG_DURATION: LazyLock<Selector> =
+static SEL_OG_DURATION: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='video:duration']"));
-static SEL_OG_VIDEO: LazyLock<Selector> =
+static SEL_OG_VIDEO: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:video:url']"));
-static SEL_VIEWS: LazyLock<Selector> = LazyLock::new(|| static_selector("div.views > span.count"));
-static SEL_RATING: LazyLock<Selector> =
+static SEL_VIEWS: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("div.views > span.count"));
+static SEL_RATING: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("div.ratingPercent > span.percent"));
-static SEL_VIDEO_INFO: LazyLock<Selector> = LazyLock::new(|| static_selector("div.videoInfo"));
-static SEL_UPVOTE: LazyLock<Selector> = LazyLock::new(|| static_selector("span.votesUp"));
-static SEL_DOWNVOTE: LazyLock<Selector> = LazyLock::new(|| static_selector("span.votesDown"));
-static SEL_TAGS: LazyLock<Selector> = LazyLock::new(|| static_selector("div.video-info-row a"));
-static SEL_MODELS: LazyLock<Selector> =
+static SEL_VIDEO_INFO: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("div.videoInfo"));
+static SEL_UPVOTE: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("span.votesUp"));
+static SEL_DOWNVOTE: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("span.votesDown"));
+static SEL_TAGS: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("div.video-info-row a"));
+static SEL_MODELS: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("div.pornstarsWrapper.js-pornstarsWrapper a"));
 
-static SEL_SEARCH_WRAP: LazyLock<Selector> = LazyLock::new(|| static_selector("div.wrap"));
-static SEL_SEARCH_A: LazyLock<Selector> = LazyLock::new(|| static_selector("a"));
-static SEL_SEARCH_IMG: LazyLock<Selector> = LazyLock::new(|| static_selector("img"));
-static SEL_SEARCH_DURATION: LazyLock<Selector> = LazyLock::new(|| static_selector("var.duration"));
-static SEL_SEARCH_VIEWS: LazyLock<Selector> =
+static SEL_SEARCH_WRAP: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("div.wrap"));
+static SEL_SEARCH_A: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("a"));
+static SEL_SEARCH_IMG: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("img"));
+static SEL_SEARCH_DURATION: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("var.duration"));
+static SEL_SEARCH_VIEWS: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("div.videoDetailsBlock span.views"));
 
 const PH_GET_TAIL_MARKERS: &[&str] = &[
@@ -47,7 +52,7 @@ const PH_GET_TAIL_MARKERS: &[&str] = &[
 /// Slices PornHub watch-page HTML before sidebars, recommendations, comments, and footer bloat.
 pub(crate) fn slice_pornhub_get(html: &str) -> &str {
     let end_pos = find_earliest_tag_marker(html, 0, PH_GET_TAIL_MARKERS).unwrap_or(html.len());
-    &html[..end_pos]
+    html.get(..end_pos).unwrap_or(html)
 }
 
 fn slice_pornhub_get_head(html: &str) -> Option<&str> {
@@ -90,12 +95,12 @@ pub(crate) fn slice_pornhub_search<'a>(html: &'a str, url: &str) -> &'a str {
             ],
         )
         .unwrap_or(html.len());
-        return &html[start..end];
+        return html.get(start..end).unwrap_or(html);
     }
 
     let start = html
         .find("class=\"pcVideoListItem")
-        .and_then(|p| html[..p].rfind('<'))
+        .and_then(|p| html.get(..p).and_then(|s| s.rfind('<')))
         .unwrap_or(0);
     let end = find_earliest_tag_marker(
         html,
@@ -110,86 +115,65 @@ pub(crate) fn slice_pornhub_search<'a>(html: &'a str, url: &str) -> &'a str {
         ],
     )
     .unwrap_or(html.len());
-    &html[start..end]
+    html.get(start..end).unwrap_or(html)
 }
 
 fn extract_pornhub_get(head_doc: &Html, details_doc: &Html) -> VideoResponse {
-    let link = head_doc
-        .select(&SEL_CANONICAL)
-        .next()
+    let link = select_first(head_doc, &SEL_CANONICAL)
         .and_then(|el| el.value().attr("href"))
         .unwrap_or("None")
         .to_string();
 
     let id = link.split('=').nth(1).unwrap_or("None").to_string();
 
-    let title = head_doc
-        .select(&SEL_OG_TITLE)
-        .next()
+    let title = select_first(head_doc, &SEL_OG_TITLE)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .trim()
         .to_string();
 
-    let image = head_doc
-        .select(&SEL_OG_IMAGE)
-        .next()
+    let image = select_first(head_doc, &SEL_OG_IMAGE)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let duration_sec: u64 = head_doc
-        .select(&SEL_OG_DURATION)
-        .next()
+    let duration_sec: u64 = select_first(head_doc, &SEL_OG_DURATION)
         .and_then(|el| el.value().attr("content"))
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     let duration = second_to_minute(duration_sec);
 
-    let video = head_doc
-        .select(&SEL_OG_VIDEO)
-        .next()
+    let video = select_first(head_doc, &SEL_OG_VIDEO)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let views = details_doc
-        .select(&SEL_VIEWS)
-        .next()
+    let views = select_first(details_doc, &SEL_VIEWS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let rating = details_doc
-        .select(&SEL_RATING)
-        .next()
+    let rating = select_first(details_doc, &SEL_RATING)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let video_info = details_doc
-        .select(&SEL_VIDEO_INFO)
-        .next()
+    let video_info = select_first(details_doc, &SEL_VIDEO_INFO)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let upvote = details_doc
-        .select(&SEL_UPVOTE)
-        .next()
+    let upvote = select_first(details_doc, &SEL_UPVOTE)
         .and_then(|el| el.value().attr("data-rating"))
         .unwrap_or("None")
         .to_string();
 
-    let downvote = details_doc
-        .select(&SEL_DOWNVOTE)
-        .next()
+    let downvote = select_first(details_doc, &SEL_DOWNVOTE)
         .and_then(|el| el.value().attr("data-rating"))
         .unwrap_or("None")
         .to_string();
 
-    let mut raw_tags: Vec<String> = details_doc
-        .select(&SEL_TAGS)
+    let mut raw_tags: Vec<String> = select_all(details_doc, &SEL_TAGS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
@@ -202,8 +186,7 @@ fn extract_pornhub_get(head_doc: &Html, details_doc: &Html) -> VideoResponse {
         .filter(|t| t != "Suggest" && t != " Suggest")
         .collect();
 
-    let models: Vec<String> = details_doc
-        .select(&SEL_MODELS)
+    let models: Vec<String> = select_all(details_doc, &SEL_MODELS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
@@ -254,8 +237,8 @@ pub fn parse_pornhub_get(body: &[u8]) -> Result<VideoResponse, AppError> {
 fn extract_pornhub_search_items(document: &Html) -> Vec<SearchItem> {
     let mut items = Vec::new();
 
-    for el in document.select(&SEL_SEARCH_WRAP) {
-        let link_el = el.select(&SEL_SEARCH_A).next();
+    for el in select_all(document, &SEL_SEARCH_WRAP) {
+        let link_el = elem_first(&el, &SEL_SEARCH_A);
         let link_rel = link_el
             .and_then(|a| a.value().attr("href"))
             .unwrap_or_default();
@@ -270,9 +253,7 @@ fn extract_pornhub_search_items(document: &Html) -> Vec<SearchItem> {
 
         let id = link_rel.split('=').nth(1).unwrap_or("None").to_string();
 
-        let image = el
-            .select(&SEL_SEARCH_IMG)
-            .next()
+        let image = elem_first(&el, &SEL_SEARCH_IMG)
             .and_then(|img| img.value().attr("src"))
             .unwrap_or("None")
             .to_string();
@@ -281,15 +262,11 @@ fn extract_pornhub_search_items(document: &Html) -> Vec<SearchItem> {
             continue;
         }
 
-        let duration = el
-            .select(&SEL_SEARCH_DURATION)
-            .next()
+        let duration = elem_first(&el, &SEL_SEARCH_DURATION)
             .map(|d| d.text().collect::<String>().trim().to_string())
             .unwrap_or_else(|| "None".to_string());
 
-        let views = el
-            .select(&SEL_SEARCH_VIEWS)
-            .next()
+        let views = elem_first(&el, &SEL_SEARCH_VIEWS)
             .map(|v| v.text().collect::<String>().trim().to_string())
             .unwrap_or_else(|| "None".to_string());
 
@@ -336,9 +313,29 @@ pub fn parse_pornhub_search(body: &[u8], url: &str) -> Result<SearchResponse, Ap
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_pornhub_static_selectors_compile() {
+        assert!(SEL_CANONICAL.is_some());
+        assert!(SEL_OG_TITLE.is_some());
+        assert!(SEL_OG_IMAGE.is_some());
+        assert!(SEL_OG_DURATION.is_some());
+        assert!(SEL_OG_VIDEO.is_some());
+        assert!(SEL_VIEWS.is_some());
+        assert!(SEL_RATING.is_some());
+        assert!(SEL_VIDEO_INFO.is_some());
+        assert!(SEL_UPVOTE.is_some());
+        assert!(SEL_DOWNVOTE.is_some());
+        assert!(SEL_TAGS.is_some());
+        assert!(SEL_MODELS.is_some());
+        assert!(SEL_SEARCH_WRAP.is_some());
+        assert!(SEL_SEARCH_A.is_some());
+        assert!(SEL_SEARCH_IMG.is_some());
+        assert!(SEL_SEARCH_DURATION.is_some());
+        assert!(SEL_SEARCH_VIEWS.is_some());
+    }
 
     const PH_GET_HTML: &str = r##"<!DOCTYPE html>
 <html lang="en">

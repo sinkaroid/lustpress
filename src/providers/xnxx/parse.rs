@@ -1,71 +1,52 @@
 use crate::error::AppError;
-use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
+use crate::model::{SearchItem, SearchResponse, StringOrNum, VideoDetails, VideoResponse};
 use crate::util::{
-    second_to_minute, slice_before_footer, slice_head_meta, slice_list_window, slice_tag_window,
-    static_selector,
+    capture_group, elem_first, second_to_minute, select_all, select_first, slice_before_footer,
+    slice_head_meta, slice_list_window, slice_tag_window, static_regex, static_selector,
 };
 use regex::Regex;
 use scraper::{Html, Selector};
 use serde::Deserialize;
 use std::sync::LazyLock;
 
-static SEL_OG_URL: LazyLock<Selector> =
+static SEL_OG_URL: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:url']"));
-static SEL_OG_TITLE: LazyLock<Selector> =
+static SEL_OG_TITLE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:title']"));
-static SEL_OG_IMAGE: LazyLock<Selector> =
+static SEL_OG_IMAGE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:image']"));
-static SEL_OG_DURATION: LazyLock<Selector> =
+static SEL_OG_DURATION: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:duration']"));
-static SEL_VIEWS: LazyLock<Selector> = LazyLock::new(|| static_selector("span.metadata"));
-static SEL_RATING: LazyLock<Selector> = LazyLock::new(|| static_selector("span.rating-total-txt"));
-static SEL_JSON_LD: LazyLock<Selector> =
+static SEL_VIEWS: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("span.metadata"));
+static SEL_RATING: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("span.rating-total-txt"));
+static SEL_JSON_LD: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("script[type='application/ld+json']"));
-static SEL_VOTE_ACTIONS: LazyLock<Selector> =
+static SEL_VOTE_ACTIONS: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("span.vote-actions span.value"));
-static SEL_TAGS: LazyLock<Selector> = LazyLock::new(|| static_selector("a.is-keyword"));
-static SEL_MODELS: LazyLock<Selector> = LazyLock::new(|| static_selector("a.is-pornstar"));
-static SEL_EMBED_INPUT: LazyLock<Selector> =
+static SEL_TAGS: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("a.is-keyword"));
+static SEL_MODELS: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("a.is-pornstar"));
+static SEL_EMBED_INPUT: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("input#copy-video-embed"));
 
-static SEL_SEARCH_BLOCK: LazyLock<Selector> =
+static SEL_SEARCH_BLOCK: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("div.mozaique.cust-nb-cols div.thumb"));
-static SEL_SEARCH_THUMB_UNDER: LazyLock<Selector> =
+static SEL_SEARCH_THUMB_UNDER: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("div.thumb-under"));
-static SEL_SEARCH_A: LazyLock<Selector> = LazyLock::new(|| static_selector("a"));
-static SEL_SEARCH_IMG: LazyLock<Selector> = LazyLock::new(|| static_selector("img"));
-static SEL_SEARCH_DURATION: LazyLock<Selector> = LazyLock::new(|| static_selector("span.duration"));
+static SEL_SEARCH_A: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("a"));
+static SEL_SEARCH_IMG: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("img"));
+static SEL_SEARCH_DURATION: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("span.duration"));
 
-static RE_THUMB_SLIDE: LazyLock<Regex> = LazyLock::new(|| {
-    match Regex::new(r#"html5player\.setThumbSlideBig\((?:'|")?(.*?)(?:'|")?\)"#) {
-        Ok(r) => r,
-        Err(e) => panic!("Invalid regex: {e}"),
-    }
-});
-static RE_THUMB_169: LazyLock<Regex> =
-    LazyLock::new(
-        || match Regex::new(r#"html5player\.setThumbUrl169\((?:'|")?(.*?)(?:'|")?\)"#) {
-            Ok(r) => r,
-            Err(e) => panic!("Invalid regex: {e}"),
-        },
-    );
-static RE_VIDEO_URL: LazyLock<Regex> = LazyLock::new(|| {
-    match Regex::new(r#"html5player\.setVideoUrlHigh\((?:'|")?(.*?)(?:'|")?\)"#) {
-        Ok(r) => r,
-        Err(e) => panic!("Invalid regex: {e}"),
-    }
-});
-static RE_VIDEO_RELATED: LazyLock<Regex> =
-    LazyLock::new(
-        || match Regex::new(r#"(?s)var video_related\s*=\s*(\[.*?\]);"#) {
-            Ok(r) => r,
-            Err(e) => panic!("Invalid regex: {e}"),
-        },
-    );
-static RE_IFRAME_SRC: LazyLock<Regex> = LazyLock::new(|| match Regex::new(r#"src="([^"]+)""#) {
-    Ok(r) => r,
-    Err(e) => panic!("Invalid regex: {e}"),
-});
+static RE_THUMB_SLIDE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| static_regex(r#"html5player\.setThumbSlideBig\((?:'|")?(.*?)(?:'|")?\)"#));
+static RE_THUMB_169: LazyLock<Option<Regex>> =
+    LazyLock::new(|| static_regex(r#"html5player\.setThumbUrl169\((?:'|")?(.*?)(?:'|")?\)"#));
+static RE_VIDEO_URL: LazyLock<Option<Regex>> =
+    LazyLock::new(|| static_regex(r#"html5player\.setVideoUrlHigh\((?:'|")?(.*?)(?:'|")?\)"#));
+static RE_VIDEO_RELATED: LazyLock<Option<Regex>> =
+    LazyLock::new(|| static_regex(r#"(?s)var video_related\s*=\s*(\[.*?\]);"#));
+static RE_IFRAME_SRC: LazyLock<Option<Regex>> = LazyLock::new(|| static_regex(r#"src="([^"]+)""#));
 
 #[derive(Debug, Deserialize)]
 pub struct XnxxRelatedRaw {
@@ -75,7 +56,7 @@ pub struct XnxxRelatedRaw {
     pub d: String,
     pub n: String,
     pub r: String,
-    pub id: serde_json::Value,
+    pub id: Option<StringOrNum>,
 }
 
 fn slice_xnxx_get_head(html: &str) -> Option<&str> {
@@ -113,41 +94,31 @@ pub(crate) fn slice_xnxx_search(html: &str) -> &str {
 }
 
 fn extract_xnxx_get(html_str: &str, head_doc: &Html, details_doc: &Html) -> VideoResponse {
-    let link = head_doc
-        .select(&SEL_OG_URL)
-        .next()
+    let link = select_first(head_doc, &SEL_OG_URL)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
     let id = link.split(".com/").nth(1).unwrap_or("None").to_string();
 
-    let title = head_doc
-        .select(&SEL_OG_TITLE)
-        .next()
+    let title = select_first(head_doc, &SEL_OG_TITLE)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .trim()
         .to_string();
 
-    let image = head_doc
-        .select(&SEL_OG_IMAGE)
-        .next()
+    let image = select_first(head_doc, &SEL_OG_IMAGE)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let duration_sec: u64 = head_doc
-        .select(&SEL_OG_DURATION)
-        .next()
+    let duration_sec: u64 = select_first(head_doc, &SEL_OG_DURATION)
         .and_then(|el| el.value().attr("content"))
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     let duration = second_to_minute(duration_sec);
 
-    let views_raw = details_doc
-        .select(&SEL_VIEWS)
-        .next()
+    let views_raw = select_first(details_doc, &SEL_VIEWS)
         .map(|el| el.text().collect::<String>())
         .unwrap_or_default();
     let views = views_raw
@@ -156,26 +127,23 @@ fn extract_xnxx_get(html_str: &str, head_doc: &Html, details_doc: &Html) -> Vide
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|| "None".to_string());
 
-    let rating = details_doc
-        .select(&SEL_RATING)
-        .next()
+    let rating = select_first(details_doc, &SEL_RATING)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
     let mut publish = "None".to_string();
-    if let Some(script) = head_doc.select(&SEL_JSON_LD).next() {
+    if let Some(script) = select_first(head_doc, &SEL_JSON_LD) {
         let text: String = script.text().collect();
-        if let Some(pos) = text.find("uploadDate") {
-            let slice = &text[pos..];
-            if let Some(val) = slice.split('"').nth(2) {
-                publish = val.replace(',', "").trim().to_string();
-            }
+        if let Some(pos) = text.find("uploadDate")
+            && let Some(slice) = text.get(pos..)
+            && let Some(val) = slice.split('"').nth(2)
+        {
+            publish = val.replace(',', "").trim().to_string();
         }
     }
 
-    let vote_actions: Vec<String> = details_doc
-        .select(&SEL_VOTE_ACTIONS)
+    let vote_actions: Vec<String> = select_all(details_doc, &SEL_VOTE_ACTIONS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .collect();
 
@@ -188,37 +156,30 @@ fn extract_xnxx_get(html_str: &str, head_doc: &Html, details_doc: &Html) -> Vide
         .cloned()
         .unwrap_or_else(|| "None".to_string());
 
-    let thumbnail = RE_THUMB_SLIDE
-        .captures(html_str)
-        .map(|c| c[1].trim_matches('\'').trim_matches('"').to_string())
+    let thumbnail = capture_group(&RE_THUMB_SLIDE, html_str, 1)
+        .map(|s| s.trim_matches('\'').trim_matches('"').to_string())
         .unwrap_or_else(|| "None".to_string());
 
-    let bigimg = RE_THUMB_169
-        .captures(html_str)
-        .map(|c| c[1].trim_matches('\'').trim_matches('"').to_string())
+    let bigimg = capture_group(&RE_THUMB_169, html_str, 1)
+        .map(|s| s.trim_matches('\'').trim_matches('"').to_string())
         .unwrap_or_else(|| "None".to_string());
 
-    let video_url = RE_VIDEO_URL
-        .captures(html_str)
-        .map(|c| c[1].trim_matches('\'').trim_matches('"').to_string())
+    let video_url = capture_group(&RE_VIDEO_URL, html_str, 1)
+        .map(|s| s.trim_matches('\'').trim_matches('"').to_string())
         .unwrap_or_else(|| "None".to_string());
 
-    let embed = details_doc
-        .select(&SEL_EMBED_INPUT)
-        .next()
+    let embed = select_first(details_doc, &SEL_EMBED_INPUT)
         .and_then(|el| el.value().attr("value"))
-        .and_then(|val| RE_IFRAME_SRC.captures(val))
-        .map(|c| c[1].to_string())
-        .unwrap_or_else(|| "None".to_string());
+        .and_then(|val| capture_group(&RE_IFRAME_SRC, val, 1))
+        .unwrap_or("None")
+        .to_string();
 
-    let tags: Vec<String> = details_doc
-        .select(&SEL_TAGS)
+    let tags: Vec<String> = select_all(details_doc, &SEL_TAGS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
 
-    let models: Vec<String> = details_doc
-        .select(&SEL_MODELS)
+    let models: Vec<String> = select_all(details_doc, &SEL_MODELS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
@@ -273,17 +234,13 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
 
 fn extract_xnxx_search_items(document: &Html) -> Vec<SearchItem> {
     let mut titles_durations = Vec::new();
-    for el in document.select(&SEL_SEARCH_THUMB_UNDER) {
-        let title = el
-            .select(&SEL_SEARCH_A)
-            .next()
+    for el in select_all(document, &SEL_SEARCH_THUMB_UNDER) {
+        let title = elem_first(&el, &SEL_SEARCH_A)
             .and_then(|a| a.value().attr("title"))
             .unwrap_or("None")
             .to_string();
 
-        let duration = el
-            .select(&SEL_SEARCH_DURATION)
-            .next()
+        let duration = elem_first(&el, &SEL_SEARCH_DURATION)
             .map(|d| d.text().collect::<String>().trim().to_string())
             .unwrap_or_else(|| "None".to_string());
 
@@ -291,12 +248,9 @@ fn extract_xnxx_search_items(document: &Html) -> Vec<SearchItem> {
     }
 
     let mut items = Vec::new();
-    let thumbs: Vec<_> = document.select(&SEL_SEARCH_BLOCK).collect();
 
-    for (i, el) in thumbs.iter().enumerate() {
-        let href = el
-            .select(&SEL_SEARCH_A)
-            .next()
+    for (i, el) in select_all(document, &SEL_SEARCH_BLOCK).enumerate() {
+        let href = elem_first(&el, &SEL_SEARCH_A)
             .and_then(|a| a.value().attr("href"))
             .unwrap_or("None");
 
@@ -304,7 +258,7 @@ fn extract_xnxx_search_items(document: &Html) -> Vec<SearchItem> {
             continue;
         }
 
-        let img_el = el.select(&SEL_SEARCH_IMG).next();
+        let img_el = elem_first(&el, &SEL_SEARCH_IMG);
         let video_id = img_el
             .and_then(|img| img.value().attr("data-videoid"))
             .unwrap_or("");
@@ -368,10 +322,7 @@ pub fn parse_xnxx_search(body: &[u8], url: &str) -> Result<SearchResponse, AppEr
 pub fn parse_xnxx_related(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
 
-    let related_json = RE_VIDEO_RELATED
-        .captures(&html_str)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str())
+    let related_json = capture_group(&RE_VIDEO_RELATED, &html_str, 1)
         .ok_or_else(|| AppError::Scraper("No result found".to_string()))?;
 
     let raw_list: Vec<XnxxRelatedRaw> = serde_json::from_str(related_json)
@@ -384,11 +335,7 @@ pub fn parse_xnxx_related(body: &[u8], url: &str) -> Result<SearchResponse, AppE
     let items: Vec<SearchItem> = raw_list
         .into_iter()
         .map(|rel| {
-            let vid_str = match &rel.id {
-                serde_json::Value::Number(n) => n.to_string(),
-                serde_json::Value::String(s) => s.clone(),
-                _ => "".to_string(),
-            };
+            let vid_str = rel.id.as_ref().map(ToString::to_string).unwrap_or_default();
 
             let trimmed_id = rel.u.trim_matches('/').to_string();
 
@@ -414,9 +361,33 @@ pub fn parse_xnxx_related(body: &[u8], url: &str) -> Result<SearchResponse, AppE
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_xnxx_static_patterns_compile() {
+        assert!(SEL_OG_URL.is_some());
+        assert!(SEL_OG_TITLE.is_some());
+        assert!(SEL_OG_IMAGE.is_some());
+        assert!(SEL_OG_DURATION.is_some());
+        assert!(SEL_VIEWS.is_some());
+        assert!(SEL_RATING.is_some());
+        assert!(SEL_JSON_LD.is_some());
+        assert!(SEL_VOTE_ACTIONS.is_some());
+        assert!(SEL_TAGS.is_some());
+        assert!(SEL_MODELS.is_some());
+        assert!(SEL_EMBED_INPUT.is_some());
+        assert!(SEL_SEARCH_BLOCK.is_some());
+        assert!(SEL_SEARCH_THUMB_UNDER.is_some());
+        assert!(SEL_SEARCH_A.is_some());
+        assert!(SEL_SEARCH_IMG.is_some());
+        assert!(SEL_SEARCH_DURATION.is_some());
+        assert!(RE_THUMB_SLIDE.is_some());
+        assert!(RE_THUMB_169.is_some());
+        assert!(RE_VIDEO_URL.is_some());
+        assert!(RE_VIDEO_RELATED.is_some());
+        assert!(RE_IFRAME_SRC.is_some());
+    }
 
     const XNXX_GET_HTML: &str = r##"<!DOCTYPE html>
 <html>

@@ -21,6 +21,7 @@ pub fn get_current_numa_node() -> Option<usize> {
     let mut node: u32 = 0;
     
     // Use vDSO getcpu syscall (zero kernel transition)
+    // SAFETY: `cpu` and `node` are valid stack-allocated `u32` out-pointers matching `SYS_getcpu`.
     let ret = unsafe {
         libc::syscall(
             libc::SYS_getcpu,
@@ -146,6 +147,7 @@ To eliminate latency spikes caused by minor page faults or Linux page eviction, 
 ```rust
 pub fn lock_process_memory() -> Result<(), std::io::Error> {
     #[cfg(target_os = "linux")]
+    // SAFETY: `MCL_CURRENT | MCL_FUTURE` flags apply to the current process's valid virtual address space.
     unsafe {
         // MCL_CURRENT: Lock all currently mapped pages
         // MCL_FUTURE:  Lock all pages mapped in the future

@@ -1,40 +1,45 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
 use crate::util::{
-    second_to_minute, slice_before_footer, slice_head_meta, slice_list_window, slice_tag_window,
-    static_selector,
+    elem_first, second_to_minute, select_all, select_first, slice_before_footer, slice_head_meta,
+    slice_list_window, slice_tag_window, static_selector,
 };
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
-static SEL_CANONICAL: LazyLock<Selector> =
+static SEL_CANONICAL: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("link[rel='canonical']"));
-static SEL_OG_TITLE: LazyLock<Selector> =
+static SEL_OG_TITLE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:title']"));
-static SEL_OG_IMAGE: LazyLock<Selector> =
+static SEL_OG_IMAGE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:image']"));
-static SEL_OG_DURATION: LazyLock<Selector> =
+static SEL_OG_DURATION: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='video:duration']"));
-static SEL_PUBLISH: LazyLock<Selector> = LazyLock::new(|| static_selector("span.publishedDate"));
-static SEL_VIEWS: LazyLock<Selector> = LazyLock::new(|| static_selector("span.tm_infoValue"));
-static SEL_RATING: LazyLock<Selector> = LazyLock::new(|| static_selector("span.tm_rating_percent"));
-static SEL_TAGS: LazyLock<Selector> = LazyLock::new(|| {
+static SEL_PUBLISH: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("span.publishedDate"));
+static SEL_VIEWS: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("span.tm_infoValue"));
+static SEL_RATING: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("span.tm_rating_percent"));
+static SEL_TAGS: LazyLock<Option<Selector>> = LazyLock::new(|| {
     static_selector(
         "div.js_scrollableContent a.bubble-porntag, a[data-espnode='category_tag'], a[data-espnode='porntag_tag']",
     )
 });
-static SEL_MODELS: LazyLock<Selector> =
+static SEL_MODELS: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("#metaDataPornstarInfo a.tm_pornstar_link span"));
 
-static SEL_SEARCH_CARDS: LazyLock<Selector> =
+static SEL_SEARCH_CARDS: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("article.video-box.pc"));
-static SEL_SEARCH_LINK: LazyLock<Selector> = LazyLock::new(|| static_selector("a.tm_video_link"));
-static SEL_SEARCH_TITLE: LazyLock<Selector> =
+static SEL_SEARCH_LINK: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("a.tm_video_link"));
+static SEL_SEARCH_TITLE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("a.tm_video_title span"));
-static SEL_SEARCH_IMG: LazyLock<Selector> = LazyLock::new(|| static_selector("img.thumb-image"));
-static SEL_SEARCH_DURATION: LazyLock<Selector> =
+static SEL_SEARCH_IMG: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("img.thumb-image"));
+static SEL_SEARCH_DURATION: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("div.tm_video_duration span"));
-static SEL_SEARCH_VIEWS: LazyLock<Selector> =
+static SEL_SEARCH_VIEWS: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector(".view-rating-container .info-views"));
 
 fn slice_youporn_get_head(html: &str) -> Option<&str> {
@@ -83,9 +88,7 @@ pub(crate) fn slice_youporn_search(html: &str) -> &str {
 }
 
 fn extract_youporn_get(head_doc: &Html, details_doc: &Html) -> VideoResponse {
-    let link = head_doc
-        .select(&SEL_CANONICAL)
-        .next()
+    let link = select_first(head_doc, &SEL_CANONICAL)
         .and_then(|el| el.value().attr("href"))
         .unwrap_or("None")
         .to_string();
@@ -95,32 +98,24 @@ fn extract_youporn_get(head_doc: &Html, details_doc: &Html) -> VideoResponse {
         .trim_end_matches('/')
         .to_string();
 
-    let title = head_doc
-        .select(&SEL_OG_TITLE)
-        .next()
+    let title = select_first(head_doc, &SEL_OG_TITLE)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .trim()
         .to_string();
 
-    let image = head_doc
-        .select(&SEL_OG_IMAGE)
-        .next()
+    let image = select_first(head_doc, &SEL_OG_IMAGE)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let duration_sec: u64 = head_doc
-        .select(&SEL_OG_DURATION)
-        .next()
+    let duration_sec: u64 = select_first(head_doc, &SEL_OG_DURATION)
         .and_then(|el| el.value().attr("content"))
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     let duration = second_to_minute(duration_sec);
 
-    let publish = details_doc
-        .select(&SEL_PUBLISH)
-        .next()
+    let publish = select_first(details_doc, &SEL_PUBLISH)
         .map(|el| {
             el.text()
                 .collect::<String>()
@@ -131,30 +126,24 @@ fn extract_youporn_get(head_doc: &Html, details_doc: &Html) -> VideoResponse {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let views = details_doc
-        .select(&SEL_VIEWS)
-        .next()
+    let views = select_first(details_doc, &SEL_VIEWS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "0".to_string());
 
-    let rating = details_doc
-        .select(&SEL_RATING)
-        .next()
+    let rating = select_first(details_doc, &SEL_RATING)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "0".to_string());
 
     let video = format!("https://www.youporn.com/embed/{id}");
 
-    let tags: Vec<String> = details_doc
-        .select(&SEL_TAGS)
+    let tags: Vec<String> = select_all(details_doc, &SEL_TAGS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
 
-    let models: Vec<String> = details_doc
-        .select(&SEL_MODELS)
+    let models: Vec<String> = select_all(details_doc, &SEL_MODELS)
         .map(|el| {
             el.text()
                 .collect::<String>()
@@ -221,23 +210,17 @@ pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
 fn extract_youporn_search_items(document: &Html) -> Vec<SearchItem> {
     let mut items = Vec::new();
 
-    for el in document.select(&SEL_SEARCH_CARDS) {
-        let link_rel = el
-            .select(&SEL_SEARCH_LINK)
-            .next()
+    for el in select_all(document, &SEL_SEARCH_CARDS) {
+        let link_rel = elem_first(&el, &SEL_SEARCH_LINK)
             .and_then(|a| a.value().attr("href"))
             .unwrap_or_default();
 
         let id = link_rel.split('/').nth(2).unwrap_or_default().to_string();
 
-        let title = el
-            .select(&SEL_SEARCH_TITLE)
-            .next()
+        let title = elem_first(&el, &SEL_SEARCH_TITLE)
             .map(|t| t.text().collect::<String>().trim().to_string());
 
-        let image = el
-            .select(&SEL_SEARCH_IMG)
-            .next()
+        let image = elem_first(&el, &SEL_SEARCH_IMG)
             .and_then(|img| {
                 img.value()
                     .attr("data-src")
@@ -246,14 +229,10 @@ fn extract_youporn_search_items(document: &Html) -> Vec<SearchItem> {
             })
             .map(|s| s.to_string());
 
-        let duration = el
-            .select(&SEL_SEARCH_DURATION)
-            .next()
+        let duration = elem_first(&el, &SEL_SEARCH_DURATION)
             .map(|t| t.text().collect::<String>().trim().to_string());
 
-        let views = el
-            .select(&SEL_SEARCH_VIEWS)
-            .next()
+        let views = elem_first(&el, &SEL_SEARCH_VIEWS)
             .map(|t| {
                 let txt = t.text().collect::<String>();
                 txt.replace("Views:", "")
@@ -307,9 +286,27 @@ pub fn parse_youporn_search(body: &[u8], url: &str) -> Result<SearchResponse, Ap
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_youporn_static_selectors_compile() {
+        assert!(SEL_CANONICAL.is_some());
+        assert!(SEL_OG_TITLE.is_some());
+        assert!(SEL_OG_IMAGE.is_some());
+        assert!(SEL_OG_DURATION.is_some());
+        assert!(SEL_PUBLISH.is_some());
+        assert!(SEL_VIEWS.is_some());
+        assert!(SEL_RATING.is_some());
+        assert!(SEL_TAGS.is_some());
+        assert!(SEL_MODELS.is_some());
+        assert!(SEL_SEARCH_CARDS.is_some());
+        assert!(SEL_SEARCH_LINK.is_some());
+        assert!(SEL_SEARCH_TITLE.is_some());
+        assert!(SEL_SEARCH_IMG.is_some());
+        assert!(SEL_SEARCH_DURATION.is_some());
+        assert!(SEL_SEARCH_VIEWS.is_some());
+    }
 
     const YOUPORN_GET_HTML: &str = r##"<!DOCTYPE html>
 <html>

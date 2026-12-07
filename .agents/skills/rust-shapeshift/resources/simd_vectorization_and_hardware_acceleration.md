@@ -63,6 +63,7 @@ pub fn unmask_websocket_payload(payload: &mut [u8], mask: [u8; 4]) {
     let mask_u32 = u32::from_ne_bytes(mask);
     let mask_u64 = ((mask_u32 as u64) << 32) | (mask_u32 as u64);
 
+    // SAFETY: `u64` has no invalid bit patterns; `align_to_mut` yields properly aligned `u64` subslice.
     let (prefix, middle, suffix) = unsafe { payload.align_to_mut::<u64>() };
 
     // 1. Process unaligned prefix scalar bytes

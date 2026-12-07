@@ -10,31 +10,39 @@ This reference guide documents the **Zero-Panic Policy**, router recursion manag
 
 Enforce zero unhandled crashes at the compiler level across all targets:
 
-### Top of `src/main.rs` and `src/lib.rs`
+### Top of `src/main.rs`, `src/lib.rs`, and `src/bin/*.rs`
 ```rust
-#![deny(clippy::unwrap_used, clippy::expect_used)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::undocumented_unsafe_blocks,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
 ```
 
-When Clippy enforces this lint:
-- Any developer (or AI agent) attempting to call `.unwrap()` or `.expect()` will fail compilation immediately.
-- Forces explicit error conversion and bubbling using `?` or `.ok_or_else(...)`.
+When Clippy enforces this lint lock:
+- Any developer (or AI agent) attempting to call `.unwrap()`, `.expect()`, runtime `panic!()`, unchecked `slice[i]`/`&s[a..b]`, or undocumented `unsafe` will fail compilation immediately (while keeping `#[cfg(test)]` free of repetitive `#[allow(...)]` attributes).
+- Forces explicit error conversion and bubbling using `?`, `.get(...)`, `.ok_or_else(...)`, or fallible `Option<Selector>` / `Option<Regex>` helpers (see [`anti_slop_architecture_and_lint_discipline.md`](./anti_slop_architecture_and_lint_discipline.md)).
 
 ### Safe Idiom Replacements:
 ```rust
-// ❌ WRONG: Panics if query parameter or header is missing
+// ❌ WRONG: Panics if query parameter or delimiter is missing
 let id = link.split('=').nth(1).unwrap();
 
-// ✅ CORRECT: Safe fallback with default or domain error
-let id = link.split('=').nth(1).unwrap_or("None").to_string();
+// ✅ CORRECT: Safe split_once fallback without panicking
+let id = link.split_once('=').map(|(_, v)| v).unwrap_or("None").to_string();
 
-// ❌ WRONG: Panics if selector fails
+// ❌ WRONG: Panics if selector fails or uses unwrap inside LazyLock
 let title = el.select(&SEL_TITLE).next().unwrap().text().collect();
 
-// ✅ CORRECT: Functional Option combinators
-let title = el
-    .select(&SEL_TITLE)
-    .next()
-    .map(|el| el.text().collect::<String>().trim().to_string())
+// ✅ CORRECT: Non-panicking Option<Selector> accessor
+let title = crate::util::elem_first(&el, &SEL_TITLE)
+    .map(|node| node.text().collect::<String>().trim().to_string())
     .unwrap_or_else(|| "None".to_string());
 ```
 
@@ -109,4 +117,4 @@ Zero disk I/O, zero runtime template engines, zero heap allocation.
 
 | Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
 | :--- | :--- | :--- | :--- |
-| **`#![deny(clippy::unwrap_used, clippy::expect_used)]`** | Prevents worker thread panics and `panic = "abort"` process crashes | Requires explicit `match` / `ok_or` handling (use `cfg_attr(not(test), deny(...))` so tests stay ergonomic) | Enforce on all production server crates; keep `LazyLock` static selectors explicit or helper-wrapped |
+| **`#![cfg_attr(not(test), deny(...))]` 6-Lint Lock** | Prevents worker panics, `panic!()` cheats, unchecked slice/string slicing, and undocumented `unsafe` | Requires explicit `.get()`, `Option<Selector>` helpers, and `// SAFETY:` comments | Enforce on all production server crates; keep `LazyLock<Option<Selector>>` / `lazy_regex!` tested in `cargo test` |

@@ -1,42 +1,37 @@
 use crate::error::AppError;
-use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
+use crate::model::{SearchItem, SearchResponse, StringOrNum, VideoDetails, VideoResponse};
 use crate::util::{
-    find_earliest_tag_marker, slice_before_footer, slice_list_window, slice_tag_window,
-    static_selector,
+    capture_group, elem_first, find_earliest_tag_marker, select_all, select_first,
+    slice_before_footer, slice_list_window, slice_tag_window, static_regex, static_selector,
 };
 use regex::Regex;
 use scraper::{Html, Selector};
 use serde::Deserialize;
 use std::sync::LazyLock;
 
-static SEL_CANONICAL: LazyLock<Selector> =
+static SEL_CANONICAL: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("link[rel='canonical']"));
-static SEL_OG_TITLE: LazyLock<Selector> =
+static SEL_OG_TITLE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:title']"));
-static SEL_OG_IMAGE: LazyLock<Selector> =
+static SEL_OG_IMAGE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:image']"));
-static SEL_INITIALS: LazyLock<Selector> = LazyLock::new(|| static_selector("#initials-script"));
-static SEL_DATE_CONTAINER: LazyLock<Selector> =
+static SEL_INITIALS: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("#initials-script"));
+static SEL_DATE_CONTAINER: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("div.entity-info-container__date"));
 
-static SEL_SEARCH_LINKS: LazyLock<Selector> =
+static SEL_SEARCH_LINKS: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("a.video-thumb__image-container"));
-static SEL_SEARCH_VIEWS: LazyLock<Selector> =
+static SEL_SEARCH_VIEWS: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("div.video-thumb-views"));
-static SEL_SEARCH_DURATION: LazyLock<Selector> = LazyLock::new(|| {
+static SEL_SEARCH_DURATION: LazyLock<Option<Selector>> = LazyLock::new(|| {
     static_selector("span[data-role='video-duration'], div[data-role='video-duration']")
 });
-static SEL_SEARCH_IMG: LazyLock<Selector> = LazyLock::new(|| static_selector("img"));
+static SEL_SEARCH_IMG: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("img"));
 
-static RE_DURATION: LazyLock<Regex> =
-    LazyLock::new(|| match Regex::new(r#""duration"\s*:\s*(\d+)"#) {
-        Ok(r) => r,
-        Err(e) => panic!("Invalid regex: {e}"),
-    });
-static RE_VIEWS: LazyLock<Regex> = LazyLock::new(|| match Regex::new(r#""views"\s*:\s*(\d+)"#) {
-    Ok(r) => r,
-    Err(e) => panic!("Invalid regex: {e}"),
-});
+static RE_DURATION: LazyLock<Option<Regex>> =
+    LazyLock::new(|| static_regex(r#""duration"\s*:\s*(\d+)"#));
+static RE_VIEWS: LazyLock<Option<Regex>> = LazyLock::new(|| static_regex(r#""views"\s*:\s*(\d+)"#));
 
 #[derive(Debug, Deserialize)]
 pub struct XhamsterTag {
@@ -49,9 +44,9 @@ pub struct XhamsterTag {
 
 #[derive(Debug, Deserialize)]
 pub struct XhamsterRatingModel {
-    pub value: Option<serde_json::Value>,
-    pub likes: Option<serde_json::Value>,
-    pub dislikes: Option<serde_json::Value>,
+    pub value: Option<StringOrNum>,
+    pub likes: Option<StringOrNum>,
+    pub dislikes: Option<StringOrNum>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,7 +74,7 @@ fn slice_xhamster_get_head(html: &str) -> Option<&str> {
         0,
         &["id='initials-script'", "id=\"initials-script\"", "</head>"],
     )?;
-    let head_slice = &html[..head_end];
+    let head_slice = html.get(..head_end)?;
     let head_start = find_earliest_tag_marker(
         head_slice,
         0,
@@ -87,7 +82,7 @@ fn slice_xhamster_get_head(html: &str) -> Option<&str> {
     )
     .or_else(|| head_slice.find("<head"))
     .unwrap_or(0);
-    Some(&html[head_start..head_end])
+    html.get(head_start..head_end)
 }
 
 fn slice_xhamster_get_date(html: &str) -> Option<&str> {
@@ -105,7 +100,7 @@ fn extract_xhamster_initials_raw(html: &str) -> Option<&str> {
     let tag_gt = html.get(id_pos..)?.find('>')?;
     let content_start = id_pos + tag_gt + 1;
     let script_end = html.get(content_start..)?.find("</script>")?;
-    Some(&html[content_start..content_start + script_end])
+    html.get(content_start..content_start + script_end)
 }
 
 pub(crate) fn slice_xhamster_search(html: &str) -> &str {
@@ -141,44 +136,33 @@ fn extract_xhamster_get(
     date_doc: Option<&Html>,
     initials_raw: Option<&str>,
 ) -> VideoResponse {
-    let link = head_doc
-        .select(&SEL_CANONICAL)
-        .next()
+    let link = select_first(head_doc, &SEL_CANONICAL)
         .and_then(|el| el.value().attr("href"))
         .unwrap_or("None")
         .to_string();
 
     let id = link.split('/').nth(4).unwrap_or("None").to_string();
 
-    let title = head_doc
-        .select(&SEL_OG_TITLE)
-        .next()
+    let title = select_first(head_doc, &SEL_OG_TITLE)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .trim()
         .to_string();
 
-    let image = head_doc
-        .select(&SEL_OG_IMAGE)
-        .next()
+    let image = select_first(head_doc, &SEL_OG_IMAGE)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let duration = RE_DURATION
-        .captures(html_str)
-        .map(|c| c[1].to_string())
-        .unwrap_or_else(|| "None".to_string());
+    let duration = capture_group(&RE_DURATION, html_str, 1)
+        .unwrap_or("None")
+        .to_string();
 
-    let views = RE_VIEWS
-        .captures(html_str)
-        .map(|c| c[1].to_string())
-        .unwrap_or_else(|| "None".to_string());
+    let views = capture_group(&RE_VIEWS, html_str, 1)
+        .unwrap_or("None")
+        .to_string();
 
-    let publish = date_doc
-        .unwrap_or(head_doc)
-        .select(&SEL_DATE_CONTAINER)
-        .next()
+    let publish = select_first(date_doc.unwrap_or(head_doc), &SEL_DATE_CONTAINER)
         .and_then(|el| el.value().attr("data-tooltip"))
         .unwrap_or("None")
         .to_string();
@@ -204,11 +188,14 @@ fn extract_xhamster_get(
 
         if let Some(tag_comp) = initials.video_tags_component.and_then(|v| v.tags) {
             for t in tag_comp {
-                if t.is_tag.unwrap_or(false) {
-                    tags.push(t.name.clone());
-                }
-                if t.is_pornstar.unwrap_or(false) {
-                    models.push(t.name);
+                match (t.is_tag.unwrap_or(false), t.is_pornstar.unwrap_or(false)) {
+                    (true, true) => {
+                        tags.push(t.name.clone());
+                        models.push(t.name);
+                    }
+                    (true, false) => tags.push(t.name),
+                    (false, true) => models.push(t.name),
+                    (false, false) => {}
                 }
             }
         }
@@ -259,10 +246,7 @@ pub fn parse_xhamster_get(body: &[u8]) -> Result<VideoResponse, AppError> {
     }
 
     let document = Html::parse_document(slice_before_footer(&html_str));
-    let script_text = document
-        .select(&SEL_INITIALS)
-        .next()
-        .map(|s| s.text().collect::<String>());
+    let script_text = select_first(&document, &SEL_INITIALS).map(|s| s.text().collect::<String>());
     Ok(extract_xhamster_get(
         &html_str,
         &document,
@@ -272,23 +256,21 @@ pub fn parse_xhamster_get(body: &[u8]) -> Result<VideoResponse, AppError> {
 }
 
 fn extract_xhamster_search_items(document: &Html) -> Vec<SearchItem> {
-    let views_list: Vec<String> = document
-        .select(&SEL_SEARCH_VIEWS)
+    let views_list: Vec<String> = select_all(document, &SEL_SEARCH_VIEWS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .collect();
 
-    let duration_list: Vec<String> = document
-        .select(&SEL_SEARCH_DURATION)
+    let duration_list: Vec<String> = select_all(document, &SEL_SEARCH_DURATION)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .collect();
 
     let mut items = Vec::new();
 
-    for (i, el) in document.select(&SEL_SEARCH_LINKS).enumerate() {
+    for (i, el) in select_all(document, &SEL_SEARCH_LINKS).enumerate() {
         let link_rel = el.value().attr("href").unwrap_or_default();
         let id = link_rel.split('/').nth(4).unwrap_or("None").to_string();
 
-        let img_el = el.select(&SEL_SEARCH_IMG).next();
+        let img_el = elem_first(&el, &SEL_SEARCH_IMG);
         let title = img_el
             .and_then(|img| img.value().attr("alt"))
             .unwrap_or("None")
@@ -355,9 +337,23 @@ pub fn parse_xhamster_search(body: &[u8], url: &str) -> Result<SearchResponse, A
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_xhamster_static_patterns_compile() {
+        assert!(SEL_CANONICAL.is_some());
+        assert!(SEL_OG_TITLE.is_some());
+        assert!(SEL_OG_IMAGE.is_some());
+        assert!(SEL_INITIALS.is_some());
+        assert!(SEL_DATE_CONTAINER.is_some());
+        assert!(SEL_SEARCH_LINKS.is_some());
+        assert!(SEL_SEARCH_VIEWS.is_some());
+        assert!(SEL_SEARCH_DURATION.is_some());
+        assert!(SEL_SEARCH_IMG.is_some());
+        assert!(RE_DURATION.is_some());
+        assert!(RE_VIEWS.is_some());
+    }
 
     const XHAMSTER_GET_HTML: &str = r##"<!DOCTYPE html>
 <html>

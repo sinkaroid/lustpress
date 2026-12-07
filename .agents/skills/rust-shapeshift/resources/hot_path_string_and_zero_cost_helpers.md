@@ -71,18 +71,23 @@ pub fn encode_query(val: &str) -> String {
 
 When regular expressions are strictly required (such as mathematical challenge token extraction), **NEVER** construct `Regex::new(...)` inside function bodies.
 
-Always compile regex patterns once into static memory:
+Always compile regex patterns once into static memory using compile-time `lazy_regex!` or fallible `LazyLock<Option<Regex>>` verified in `#[cfg(test)]` (never `.unwrap()` or `Err => panic!()` in runtime code):
 
 ```rust
 use regex::Regex;
 use std::sync::LazyLock;
 
-static RE_CHALLENGE_P: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"var\s+p\s*=\s*(-?\d+)").unwrap());
-static RE_CHALLENGE_S: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"var\s+s\s*=\s*(-?\d+)").unwrap());
-static RE_IFELSE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"if\(\(s>>(\d+)\)&1\)\{p([+-])=(\d+)\*(\d+);\}else\{p([+-])=(\d+)\*(\d+);\}").unwrap());
+fn static_regex(pattern: &'static str) -> Option<Regex> {
+    Regex::new(pattern).ok()
+}
+
+static RE_CHALLENGE_P: LazyLock<Option<Regex>> =
+    LazyLock::new(|| static_regex(r"var\s+p\s*=\s*(-?\d+)"));
+static RE_CHALLENGE_S: LazyLock<Option<Regex>> =
+    LazyLock::new(|| static_regex(r"var\s+s\s*=\s*(-?\d+)"));
+static RE_IFELSE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    static_regex(r"if\(\(s>>(\d+)\)&1\)\{p([+-])=(\d+)\*(\d+);\}else\{p([+-])=(\d+)\*(\d+);\}")
+});
 ```
 
 ---

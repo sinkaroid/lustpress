@@ -1,4 +1,15 @@
-#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::undocumented_unsafe_blocks,
+        clippy::indexing_slicing,
+        clippy::string_slice,
+        clippy::clone_on_ref_ptr
+    )
+)]
 
 use std::fs;
 use std::path::Path;
@@ -15,8 +26,8 @@ struct SemverParts {
 impl SemverParts {
     fn parse(raw: &str) -> Result<Self, String> {
         let trimmed = raw.trim();
-        let (core, suffix) = match trimmed.find('-') {
-            Some(idx) => (&trimmed[..idx], trimmed[idx..].to_owned()),
+        let (core, suffix) = match trimmed.split_once('-') {
+            Some((c, rest)) => (c, format!("-{rest}")),
             None => (trimmed, String::new()),
         };
 
@@ -123,12 +134,9 @@ fn replace_once_in_section(
         if in_section
             && !replaced
             && trimmed == match_line
-            && let Some(idx) = line.find(old_val)
+            && let Some((prefix, rest)) = line.split_once(old_val)
         {
-            let mut updated = String::with_capacity(line.len() + new_val.len());
-            updated.push_str(&line[..idx]);
-            updated.push_str(new_val);
-            updated.push_str(&line[idx + old_val.len()..]);
+            let updated = format!("{prefix}{new_val}{rest}");
             out.push(updated);
             replaced = true;
             continue;
@@ -176,12 +184,9 @@ fn update_cargo_lock(content: &str, old_ver: &str, new_ver: &str) -> Result<Stri
             && is_lustpress
             && !replaced
             && trimmed == expected_ver_line
-            && let Some(idx) = line.find(old_ver)
+            && let Some((prefix, rest)) = line.split_once(old_ver)
         {
-            let mut updated = String::with_capacity(line.len() + new_ver.len());
-            updated.push_str(&line[..idx]);
-            updated.push_str(new_ver);
-            updated.push_str(&line[idx + old_ver.len()..]);
+            let updated = format!("{prefix}{new_ver}{rest}");
             out.push(updated);
             replaced = true;
             continue;
@@ -208,15 +213,11 @@ fn update_swagger_version(
 ) -> Result<String, String> {
     let needle = format!(r#""version": "{old_ver}""#);
     let replacement = format!(r#""version": "{new_ver}""#);
-    let Some(idx) = content.find(&needle) else {
+    let Some((prefix, rest)) = content.split_once(&needle) else {
         return Err(format!("Failed to find {needle} in {file_label}"));
     };
 
-    let mut updated = String::with_capacity(content.len() + new_ver.len());
-    updated.push_str(&content[..idx]);
-    updated.push_str(&replacement);
-    updated.push_str(&content[idx + needle.len()..]);
-    Ok(updated)
+    Ok(format!("{prefix}{replacement}{rest}"))
 }
 
 fn run(args: &[String]) -> Result<(), String> {

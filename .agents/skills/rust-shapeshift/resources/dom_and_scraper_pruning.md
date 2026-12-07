@@ -21,15 +21,15 @@ When DOM parsing is required, never pass a full multi-megabyte HTML page to `Htm
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
-static SEL_SEARCH_WRAP: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("div.wrap").unwrap());
-static SEL_SEARCH_TITLE: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("a[title]").unwrap());
+static SEL_SEARCH_WRAP: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("div.wrap").ok());
+static SEL_SEARCH_TITLE: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("a[title]").ok());
 
 fn extract_titles(doc: &Html) -> Vec<String> {
     let mut titles = Vec::new();
-    for el in doc.select(&SEL_SEARCH_WRAP) {
-        if let Some(title_el) = el.select(&SEL_SEARCH_TITLE).next()
+    for el in SEL_SEARCH_WRAP.iter().flat_map(|s| doc.select(s)) {
+        if let Some(title_el) = SEL_SEARCH_TITLE.as_ref().and_then(|s| el.select(s).next())
             && let Some(title) = title_el.value().attr("title")
         {
             titles.push(title.to_string());
@@ -60,8 +60,8 @@ pub fn parse_search_optimized(body: &[u8], url: &str) -> Result<Vec<String>, Str
             .unwrap_or(html_str.len())
     };
 
-    // Fast path: parse ONLY the sliced substring
-    let pruned = &html_str[..end_pos];
+    // Fast path: parse ONLY the sliced substring (bounds-checked)
+    let pruned = html_str.get(..end_pos).unwrap_or(&html_str);
     let mut titles = {
         let document = Html::parse_document(pruned);
         extract_titles(&document)
@@ -87,17 +87,17 @@ Compiling CSS selector strings to AST on every request is CPU and memory ineffic
 use scraper::Selector;
 use std::sync::LazyLock;
 
-// Compiled exactly once during the entire runtime of the binary
-static SEL_CANONICAL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("link[rel='canonical']").unwrap());
-static SEL_OG_TITLE: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("meta[property='og:title']").unwrap());
-static SEL_OG_IMAGE: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("meta[property='og:image']").unwrap());
-static SEL_OG_DURATION: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("meta[property='video:duration']").unwrap());
-static SEL_VIEWS: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("div.views > span.count").unwrap());
+// Compiled once without runtime .unwrap()/panic!(); verify .is_some() in #[cfg(test)]
+static SEL_CANONICAL: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("link[rel='canonical']").ok());
+static SEL_OG_TITLE: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("meta[property='og:title']").ok());
+static SEL_OG_IMAGE: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("meta[property='og:image']").ok());
+static SEL_OG_DURATION: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("meta[property='video:duration']").ok());
+static SEL_VIEWS: LazyLock<Option<Selector>> =
+    LazyLock::new(|| Selector::parse("div.views > span.count").ok());
 ```
 
 ---

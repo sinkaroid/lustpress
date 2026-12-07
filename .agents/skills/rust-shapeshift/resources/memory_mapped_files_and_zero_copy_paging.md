@@ -50,8 +50,7 @@ impl PagedFileStorage {
             return Err(Error::new(ErrorKind::InvalidData, "Cannot mmap zero-length file"));
         }
 
-        // Safety: File is opened read-only and no concurrent writes are made
-        // by this process. Underlying file descriptor must not be truncated externally.
+        // SAFETY: File is opened read-only and no concurrent writes or external truncation occur while mapped.
         let mmap = unsafe { MmapOptions::new().map(&file)? };
 
         // Kernel hint: Sequential reading optimization
@@ -113,7 +112,7 @@ impl SharedAssetCache {
 
     pub fn preload_asset(&mut self, route_key: &str, file_path: &str) -> std::io::Result<()> {
         let file = File::open(file_path)?;
-        // Safety: Read-only memory map for immutable server assets
+        // SAFETY: Read-only memory map backed by immutable static asset files that outlive server reads.
         let mmap = unsafe { Mmap::map(&file)? };
         self.mapped_assets.insert(route_key.to_string(), Arc::new(mmap));
         Ok(())

@@ -44,7 +44,6 @@ pub async fn swagger_ui_handler() -> Html<&'static str> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 

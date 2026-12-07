@@ -1,5 +1,47 @@
 use async_graphql::SimpleObject;
 use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// Typed scalar wrapper for upstream API fields that inconsistently alternate between JSON strings and numbers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum StringOrNum {
+    Str(String),
+    U64(u64),
+    I64(i64),
+    F64(f64),
+}
+
+impl StringOrNum {
+    pub fn as_u64(&self) -> Option<u64> {
+        match self {
+            Self::U64(n) => Some(*n),
+            Self::I64(n) => u64::try_from(*n).ok(),
+            Self::Str(s) => s.trim().parse::<u64>().ok(),
+            Self::F64(_) => None,
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::F64(n) => Some(*n),
+            Self::U64(n) => Some(*n as f64),
+            Self::I64(n) => Some(*n as f64),
+            Self::Str(s) => s.trim().parse::<f64>().ok(),
+        }
+    }
+}
+
+impl fmt::Display for StringOrNum {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Str(s) => f.write_str(s),
+            Self::U64(n) => write!(f, "{n}"),
+            Self::I64(n) => write!(f, "{n}"),
+            Self::F64(n) => write!(f, "{n}"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
 #[graphql(name = "VideoData")]

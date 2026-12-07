@@ -62,7 +62,7 @@ pub async fn fetch_search(
     state: &AppState,
     key: &str,
     page: u32,
-) -> Result<serde_json::Value, AppError> {
+) -> Result<parse::TxxxSearchResponse, AppError> {
     let encoded_key = encode_query(key);
     let api_url = format!(
         "https://txxx.com/api/videos2.php?params=259200/str/relevance/60/search..{page}.all..&s={encoded_key}"
@@ -78,7 +78,7 @@ pub async fn fetch_related(
     state: &AppState,
     id: &str,
     page: u32,
-) -> Result<serde_json::Value, AppError> {
+) -> Result<parse::TxxxRelatedResponse, AppError> {
     let api_url = get_related_api_url(id, page, 50)?;
     let cache_key = format!("v2:txxx_related:{api_url}");
     state
@@ -89,7 +89,7 @@ pub async fn fetch_related(
         .await
 }
 
-pub async fn fetch_random(state: &AppState) -> Result<serde_json::Value, AppError> {
+pub async fn fetch_random(state: &AppState) -> Result<parse::TxxxRandomResponse, AppError> {
     let api_url = "https://txxx.com/api/json/videos2/14400/str/most-popular/60/..1.all..day.json";
     let body = state.fetch.fetch_body(api_url).await?;
     parse::parse_txxx_random(&body, api_url)
@@ -108,7 +108,7 @@ pub async fn get_handler(
 pub async fn search_handler(
     State(state): State<AppState>,
     SafeQuery(query): SafeQuery<SearchQuery>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Json<parse::TxxxSearchResponse>, AppError> {
     if query.key.is_empty() {
         return Err(AppError::Validation(
             "Parameter key is required".to_string(),
@@ -121,7 +121,7 @@ pub async fn search_handler(
 pub async fn related_handler(
     State(state): State<AppState>,
     SafeQuery(query): SafeQuery<IdQuery>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Json<parse::TxxxRelatedResponse>, AppError> {
     if query.id.is_empty() {
         return Err(AppError::Validation("Parameter id is required".to_string()));
     }
@@ -131,7 +131,7 @@ pub async fn related_handler(
 
 pub async fn random_handler(
     State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Json<parse::TxxxRandomResponse>, AppError> {
     Ok(Json(fetch_random(&state).await?))
 }
 

@@ -33,7 +33,6 @@ fn base_client_builder(
         .connect_timeout(Duration::from_secs(config.upstream_connect_timeout_secs))
         .timeout(Duration::from_secs(config.upstream_timeout_secs))
         .redirect(reqwest::redirect::Policy::limited(5))
-        .pool_max_idle_per_host(10)
         .pool_idle_timeout(Duration::from_secs(30))
         .tcp_keepalive(Duration::from_secs(60))
         .gzip(true)
@@ -93,6 +92,12 @@ impl AppState {
 
     /// Cache-first Geo IP info (Fixes J1 and N3: 30 min success TTL, 30 sec failure TTL)
     pub async fn get_server_location(&self) -> String {
+        #[derive(serde::Deserialize)]
+        struct IpWhoResponse {
+            city: Option<String>,
+            country: Option<String>,
+        }
+
         // 1. Fast read-lock check
         {
             let guard = self.geo_cache.read().await;
@@ -110,10 +115,10 @@ impl AppState {
             .await
         {
             Ok(resp) => {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
-                    let city = json["city"].as_str().unwrap_or("Unknown");
-                    let country = json["country"].as_str().unwrap_or("Unknown");
-                    format!("{}, {}", city, country)
+                if let Ok(info) = resp.json::<IpWhoResponse>().await {
+                    let city = info.city.as_deref().unwrap_or("Unknown");
+                    let country = info.country.as_deref().unwrap_or("Unknown");
+                    format!("{city}, {country}")
                 } else {
                     "Unknown, Unknown".to_string()
                 }

@@ -62,127 +62,111 @@ pub fn least_factor(n: i64) -> i64 {
 
 use std::sync::LazyLock;
 
-static RE_COMMENT: LazyLock<Regex> = LazyLock::new(|| match Regex::new(r"/\*[\s\S]*?\*/") {
-    Ok(r) => r,
-    Err(e) => panic!("Invalid regex: {e}"),
+static RE_COMMENT: LazyLock<Option<Regex>> =
+    LazyLock::new(|| crate::util::static_regex(r"/\*[\s\S]*?\*/"));
+static RE_P: LazyLock<Option<Regex>> = LazyLock::new(|| crate::util::static_regex(r"var p=(\d+);"));
+static RE_S: LazyLock<Option<Regex>> = LazyLock::new(|| crate::util::static_regex(r"var s=(\d+);"));
+static RE_EXTRA: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    crate::util::static_regex(r#"document\.cookie="KEY="\+n\+"\*"\+p/n\+":(?:\+s\+:|")(\d+):1"#)
 });
-static RE_P: LazyLock<Regex> = LazyLock::new(|| match Regex::new(r"var p=(\d+);") {
-    Ok(r) => r,
-    Err(e) => panic!("Invalid regex: {e}"),
+static RE_EXTRA2: LazyLock<Option<Regex>> =
+    LazyLock::new(|| crate::util::static_regex(r#":(\d+):1;path=/;"#));
+static RE_GO: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    crate::util::static_regex(r"function go\(\)\s*\{([\s\S]+?)n=leastFactor\(p\);")
 });
-static RE_S: LazyLock<Regex> = LazyLock::new(|| match Regex::new(r"var s=(\d+);") {
-    Ok(r) => r,
-    Err(e) => panic!("Invalid regex: {e}"),
+static RE_IFELSE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    crate::util::static_regex(r"if\(\(s>>(\d+)\)&1\)p(\+|-)=(\d+)\*(\d+);elsep(\+|-)=(\d+)\*(\d+);")
 });
-static RE_EXTRA: LazyLock<Regex> = LazyLock::new(|| {
-    match Regex::new(r#"document\.cookie="KEY="\+n\+"\*"\+p/n\+":(?:\+s\+:|")(\d+):1"#) {
-        Ok(r) => r,
-        Err(e) => panic!("Invalid regex: {e}"),
-    }
-});
-static RE_EXTRA2: LazyLock<Regex> = LazyLock::new(|| match Regex::new(r#":(\d+):1;path=/;"#) {
-    Ok(r) => r,
-    Err(e) => panic!("Invalid regex: {e}"),
-});
-static RE_GO: LazyLock<Regex> =
-    LazyLock::new(
-        || match Regex::new(r"function go\(\)\s*\{([\s\S]+?)n=leastFactor\(p\);") {
-            Ok(r) => r,
-            Err(e) => panic!("Invalid regex: {e}"),
-        },
-    );
-static RE_IFELSE: LazyLock<Regex> = LazyLock::new(|| {
-    match Regex::new(r"if\(\(s>>(\d+)\)&1\)p(\+|-)=(\d+)\*(\d+);elsep(\+|-)=(\d+)\*(\d+);") {
-        Ok(r) => r,
-        Err(e) => panic!("Invalid regex: {e}"),
-    }
-});
-static RE_ADJ: LazyLock<Regex> = LazyLock::new(|| match Regex::new(r"p(\+|-)=(\d+);") {
-    Ok(r) => r,
-    Err(e) => panic!("Invalid regex: {e}"),
-});
+static RE_ADJ: LazyLock<Option<Regex>> =
+    LazyLock::new(|| crate::util::static_regex(r"p(\+|-)=(\d+);"));
 
 pub fn solve_ph_challenge(html: &str) -> Result<String, String> {
     // Only isolate the script tag containing leastFactor (~1-2 KB), avoid cloning the entire 2 MB HTML
     let target_block = if let Some(pos) = html.find("leastFactor") {
-        let start = html[..pos]
-            .rfind("<script")
-            .unwrap_or(pos.saturating_sub(1000));
-        let end = html[pos..]
-            .find("</script>")
+        let start = html
+            .get(..pos)
+            .and_then(|s| s.rfind("<script"))
+            .unwrap_or_else(|| pos.saturating_sub(1000));
+        let end = html
+            .get(pos..)
+            .and_then(|s| s.find("</script>"))
             .map(|p| pos + p + 9)
             .unwrap_or_else(|| (pos + 2000).min(html.len()));
-        &html[start..end]
+        crate::util::slice_utf8_clamped(html, start, end)
     } else {
         html
     };
 
-    let clean = RE_COMMENT.replace_all(target_block, "");
+    let clean = match RE_COMMENT.as_ref() {
+        Some(re) => re.replace_all(target_block, ""),
+        None => std::borrow::Cow::Borrowed(target_block),
+    };
 
-    let p_cap = RE_P
-        .captures(&clean)
-        .ok_or("Challenge variable p not found")?;
-    let s_cap = RE_S
-        .captures(&clean)
-        .ok_or("Challenge variable s not found")?;
+    let p_str = crate::util::capture_group(&RE_P, &clean, 1)
+        .ok_or_else(|| "Challenge variable p not found".to_string())?;
+    let s_str = crate::util::capture_group(&RE_S, &clean, 1)
+        .ok_or_else(|| "Challenge variable s not found".to_string())?;
 
-    let mut p: i64 = p_cap[1]
+    let mut p: i64 = p_str
         .parse()
         .map_err(|e: std::num::ParseIntError| e.to_string())?;
     if !(0..=100_000_000_000).contains(&p) {
         return Err(format!("Challenge parameter p={p} exceeds safety limit"));
     }
-    let s: i64 = s_cap[1]
+    let s: i64 = s_str
         .parse()
         .map_err(|e: std::num::ParseIntError| e.to_string())?;
 
-    let extra = if let Some(cap) = RE_EXTRA.captures(&clean) {
-        cap[1].to_string()
-    } else {
-        RE_EXTRA2
-            .captures(&clean)
-            .map(|c| c[1].to_string())
-            .unwrap_or_else(|| "1".to_string())
-    };
+    let extra = crate::util::capture_group(&RE_EXTRA, &clean, 1)
+        .or_else(|| crate::util::capture_group(&RE_EXTRA2, &clean, 1))
+        .unwrap_or("1")
+        .to_string();
 
-    if let Some(go_cap) = RE_GO.captures(&clean) {
-        let body = go_cap[1].replace(|c: char| c.is_whitespace(), "");
-
+    if let Some(go_body) = crate::util::capture_group(&RE_GO, &clean, 1) {
+        let body = go_body.replace(|c: char| c.is_whitespace(), "");
         let mut body_without_ifs = body.clone();
-        for cap in RE_IFELSE.captures_iter(&body) {
-            let shift: u32 = cap[1].parse().unwrap_or(0);
-            let cond = ((s >> shift) & 1) != 0;
-            if cond {
-                let sign = &cap[2];
-                let v1: i64 = cap[3].parse().unwrap_or(0);
-                let v2: i64 = cap[4].parse().unwrap_or(0);
+
+        if let Some(re_ifelse) = RE_IFELSE.as_ref() {
+            for cap in re_ifelse.captures_iter(&body) {
+                let shift: u32 = cap
+                    .get(1)
+                    .and_then(|m| m.as_str().parse().ok())
+                    .unwrap_or(0);
+                let cond = ((s >> shift) & 1) != 0;
+                let (sign_idx, v1_idx, v2_idx) = if cond { (2, 3, 4) } else { (5, 6, 7) };
+                let sign = cap.get(sign_idx).map(|m| m.as_str()).unwrap_or("");
+                let v1: i64 = cap
+                    .get(v1_idx)
+                    .and_then(|m| m.as_str().parse().ok())
+                    .unwrap_or(0);
+                let v2: i64 = cap
+                    .get(v2_idx)
+                    .and_then(|m| m.as_str().parse().ok())
+                    .unwrap_or(0);
                 let val = v1 * v2;
                 if sign == "+" {
                     p += val;
                 } else {
                     p -= val;
                 }
-            } else {
-                let sign = &cap[5];
-                let v1: i64 = cap[6].parse().unwrap_or(0);
-                let v2: i64 = cap[7].parse().unwrap_or(0);
-                let val = v1 * v2;
-                if sign == "+" {
-                    p += val;
-                } else {
-                    p -= val;
+                if let Some(full) = cap.get(0) {
+                    body_without_ifs = body_without_ifs.replace(full.as_str(), "");
                 }
             }
-            body_without_ifs = body_without_ifs.replace(&cap[0], "");
         }
 
-        for cap in RE_ADJ.captures_iter(&body_without_ifs) {
-            let sign = &cap[1];
-            let val: i64 = cap[2].parse().unwrap_or(0);
-            if sign == "+" {
-                p += val;
-            } else {
-                p -= val;
+        if let Some(re_adj) = RE_ADJ.as_ref() {
+            for cap in re_adj.captures_iter(&body_without_ifs) {
+                let sign = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+                let val: i64 = cap
+                    .get(2)
+                    .and_then(|m| m.as_str().parse().ok())
+                    .unwrap_or(0);
+                if sign == "+" {
+                    p += val;
+                } else {
+                    p -= val;
+                }
             }
         }
     }
@@ -501,12 +485,20 @@ impl FetchService {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_has_ph_challenge_byte_window_and_solver() {
+        assert!(RE_COMMENT.is_some());
+        assert!(RE_P.is_some());
+        assert!(RE_S.is_some());
+        assert!(RE_EXTRA.is_some());
+        assert!(RE_EXTRA2.is_some());
+        assert!(RE_GO.is_some());
+        assert!(RE_IFELSE.is_some());
+        assert!(RE_ADJ.is_some());
+
         let normal_html = b"<html><head><title>Makima Gives Denji</title></head><body><div>normal</div></body></html>";
         assert!(!has_ph_challenge(normal_html));
 
