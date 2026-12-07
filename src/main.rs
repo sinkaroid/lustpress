@@ -5,7 +5,9 @@
         clippy::expect_used,
         clippy::panic,
         clippy::undocumented_unsafe_blocks,
-        clippy::indexing_slicing
+        clippy::indexing_slicing,
+        clippy::string_slice,
+        clippy::clone_on_ref_ptr
     )
 )]
 
@@ -13,6 +15,7 @@ use lustpress::config::Config;
 use lustpress::routes::create_router;
 use lustpress::state::AppState;
 use std::error::Error;
+use std::sync::Arc;
 use tower_http::cors::CorsLayer;
 use tracing::info;
 
@@ -80,7 +83,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
 
     // 5b. Verify Redis connection status asynchronously (matching jandapress)
     if config.redis_url.is_some() {
-        let cache_clone = state.cache.clone();
+        let cache_clone = Arc::clone(&state.cache);
         tokio::spawn(async move {
             match cache_clone.test_connection().await {
                 Ok(_) => {
@@ -94,7 +97,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
     }
 
     // 5c. Spawn periodic in-memory cache maintenance task (pruning expired TTL entries)
-    let cache_maint = state.cache.clone();
+    let cache_maint = Arc::clone(&state.cache);
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
         loop {

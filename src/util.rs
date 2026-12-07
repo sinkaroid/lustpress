@@ -317,5 +317,20 @@ mod tests {
         .expect("single div window");
         assert!(single_div.contains("2026-12-07"));
         assert!(!single_div.contains("<footer>"));
+
+        // Premature tail marker fallback: returns full slice from start when tail ends early
+        let premature =
+            "<div class=\"cards\"><div class=\"pagination\">top</div><a class=\"card\">A</a></div>";
+        let fallback_slice = slice_list_window(
+            premature,
+            &["class=\"cards\""],
+            &["class=\"pagination\"", "<footer"],
+        );
+        assert!(!fallback_slice.contains("class=\"card\""));
+
+        // UTF-8 multi-byte boundary safety
+        let multibyte = "<script>let a='ééé';</script>";
+        let clamped = slice_utf8_clamped(multibyte, 16, 19);
+        assert!(multibyte.contains(clamped));
     }
 }

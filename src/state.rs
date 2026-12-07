@@ -33,7 +33,6 @@ fn base_client_builder(
         .connect_timeout(Duration::from_secs(config.upstream_connect_timeout_secs))
         .timeout(Duration::from_secs(config.upstream_timeout_secs))
         .redirect(reqwest::redirect::Policy::limited(5))
-        .pool_max_idle_per_host(10)
         .pool_idle_timeout(Duration::from_secs(30))
         .tcp_keepalive(Duration::from_secs(60))
         .gzip(true)
