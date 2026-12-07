@@ -47,6 +47,81 @@ pub fn sanitize_url_credentials(raw_url: &str, fallback: &str) -> String {
     }
 }
 
+/// Finds the earliest byte offset in `html[from..]` matching any marker in `markers`,
+/// snapped back to its enclosing `<` tag start.
+#[inline]
+fn snap_tag_start(html: &str, from: usize, abs: usize, marker: &str) -> usize {
+    if marker.starts_with('<') {
+        abs
+    } else {
+        html[from..abs].rfind('<').map_or(abs, |lt| from + lt)
+    }
+}
+
+/// Finds the earliest byte offset in `html[from..]` matching any marker in `markers`,
+/// snapped back to its enclosing `<` tag start.
+pub(crate) fn find_earliest_tag_marker(html: &str, from: usize, markers: &[&str]) -> Option<usize> {
+    let slice = html.get(from..)?;
+    markers
+        .iter()
+        .filter_map(|marker| {
+            let rel = slice.find(marker)?;
+            Some(snap_tag_start(html, from, from + rel, marker))
+        })
+        .min()
+}
+
+/// Finds the byte offset of the first matching marker in priority order within `html[from..]`,
+/// snapped back to its enclosing `<` tag start.
+pub(crate) fn find_first_prioritized_tag_marker(
+    html: &str,
+    from: usize,
+    markers: &[&str],
+) -> Option<usize> {
+    let slice = html.get(from..)?;
+    markers.iter().find_map(|marker| {
+        let rel = slice.find(marker)?;
+        Some(snap_tag_start(html, from, from + rel, marker))
+    })
+}
+
+/// Slices a compact `<head>` sub-window starting at the earliest metadata tag marker
+/// (skipping leading `<style>`/`<script>` tags before canonical/OpenGraph metadata) up to `</head>`.
+pub(crate) fn slice_head_meta<'a>(html: &'a str, meta_markers: &[&str]) -> Option<&'a str> {
+    let head_end = html.find("</head>").map(|p| p + 7)?;
+    let head_slice = &html[..head_end];
+    let head_start = find_earliest_tag_marker(head_slice, 0, meta_markers)
+        .or_else(|| head_slice.find("<head"))
+        .unwrap_or(0);
+    Some(&html[head_start..head_end])
+}
+
+/// Slices a bounded HTML section starting at the earliest match of `start_markers`
+/// and ending before the earliest match of `end_markers` occurring after `start`.
+pub(crate) fn slice_tag_window<'a>(
+    html: &'a str,
+    start_markers: &[&str],
+    end_markers: &[&str],
+) -> Option<&'a str> {
+    let start = find_earliest_tag_marker(html, 0, start_markers)?;
+    let end = find_earliest_tag_marker(html, start, end_markers).unwrap_or(html.len());
+    Some(&html[start..end])
+}
+
+/// Slices a video list HTML window from the first prioritized container/card start marker
+/// up to the earliest pagination/footer end marker after `start`, falling back to `slice_before_footer`.
+pub(crate) fn slice_list_window<'a>(
+    html: &'a str,
+    start_markers: &[&str],
+    end_markers: &[&str],
+) -> &'a str {
+    let Some(start) = find_first_prioritized_tag_marker(html, 0, start_markers) else {
+        return slice_before_footer(html);
+    };
+    let end = find_earliest_tag_marker(html, start, end_markers).unwrap_or(html.len());
+    &html[start..end]
+}
+
 /// Slices an HTML string just before footer containers (`<footer`, `id="footer"`, or `id="footer_wrapper"`)
 /// to avoid building DOM AST nodes for trailing site chrome and scripts.
 pub(crate) fn slice_before_footer(html: &str) -> &str {
@@ -83,6 +158,7 @@ pub fn is_valid_id(id: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -130,5 +206,35 @@ mod tests {
     fn test_second_to_minute() {
         assert_eq!(second_to_minute(125), "2min, 5sec");
         assert_eq!(second_to_minute(60), "1min, 0sec");
+    }
+
+    #[test]
+    fn test_shared_slice_helpers() {
+        let html = "<html><head><style>body{}</style><meta property=\"og:title\" content=\"Hi\"><link rel=\"canonical\" href=\"https://example.com/v\"></head><body><div class=\"pagination\">top</div><section class=\"cards\"><a class=\"card\" href=\"/1\">1</a></section><div class=\"pagination\">bottom</div><footer>end</footer></body></html>";
+
+        let head = slice_head_meta(html, &["<link rel=\"canonical\"", "<meta property=\"og:"])
+            .expect("head meta window");
+        assert!(!head.contains("body{}"));
+        assert!(head.contains("og:title"));
+        assert!(head.contains("canonical"));
+
+        let list = slice_list_window(
+            html,
+            &["class=\"cards\"", "class=\"card\""],
+            &["class=\"pagination\"", "<footer"],
+        );
+        assert!(list.contains("class=\"card\""));
+        assert!(!list.contains("top</div>"));
+        assert!(!list.contains("bottom</div>"));
+        assert!(!list.contains("<footer>"));
+
+        let single_div = slice_tag_window(
+            "<div class=\"date\" data-tooltip=\"2026-12-07\">today</div><footer>end</footer>",
+            &["class=\"date\""],
+            &["</div>"],
+        )
+        .expect("single div window");
+        assert!(single_div.contains("2026-12-07"));
+        assert!(!single_div.contains("<footer>"));
     }
 }

@@ -1,6 +1,9 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
-use crate::util::{second_to_minute, slice_before_footer, static_selector};
+use crate::util::{
+    second_to_minute, slice_before_footer, slice_head_meta, slice_list_window, slice_tag_window,
+    static_selector,
+};
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
@@ -34,11 +37,53 @@ static SEL_SEARCH_DURATION: LazyLock<Selector> =
 static SEL_SEARCH_VIEWS: LazyLock<Selector> =
     LazyLock::new(|| static_selector(".view-rating-container .info-views"));
 
-pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
-    let html_str = String::from_utf8_lossy(body);
-    let document = Html::parse_document(slice_before_footer(&html_str));
+fn slice_youporn_get_head(html: &str) -> Option<&str> {
+    slice_head_meta(
+        html,
+        &[
+            "rel=\"canonical\"",
+            "rel='canonical'",
+            "property=\"og:",
+            "property=\"video:duration\"",
+        ],
+    )
+}
 
-    let link = document
+fn slice_youporn_get_details(html: &str) -> Option<&str> {
+    slice_tag_window(
+        html,
+        &[
+            "js_scrollableContent",
+            "tm_rating_percent",
+            "tm_infoValue",
+            "publishedDate",
+            "metaDataPornstarInfo",
+        ],
+        &[
+            "<article class=\"video-box",
+            "id=\"relatedVideos\"",
+            "id=\"comments\"",
+            "<footer",
+            "id=\"footer\"",
+        ],
+    )
+}
+
+pub(crate) fn slice_youporn_search(html: &str) -> &str {
+    slice_list_window(
+        html,
+        &["<article class=\"video-box", "class=\"video-box pc"],
+        &[
+            "id=\"pagination\"",
+            "class=\"pagination",
+            "<footer",
+            "id=\"footer\"",
+        ],
+    )
+}
+
+fn extract_youporn_get(head_doc: &Html, details_doc: &Html) -> VideoResponse {
+    let link = head_doc
         .select(&SEL_CANONICAL)
         .next()
         .and_then(|el| el.value().attr("href"))
@@ -50,7 +95,7 @@ pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .trim_end_matches('/')
         .to_string();
 
-    let title = document
+    let title = head_doc
         .select(&SEL_OG_TITLE)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -58,18 +103,14 @@ pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .trim()
         .to_string();
 
-    if id.contains("video-inactive") || title == "None" || link.contains("video-inactive") {
-        return Err(AppError::Scraper("Video not found or inactive".to_string()));
-    }
-
-    let image = document
+    let image = head_doc
         .select(&SEL_OG_IMAGE)
         .next()
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let duration_sec: u64 = document
+    let duration_sec: u64 = head_doc
         .select(&SEL_OG_DURATION)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -77,7 +118,7 @@ pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .unwrap_or(0);
     let duration = second_to_minute(duration_sec);
 
-    let publish = document
+    let publish = details_doc
         .select(&SEL_PUBLISH)
         .next()
         .map(|el| {
@@ -90,14 +131,14 @@ pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let views = document
+    let views = details_doc
         .select(&SEL_VIEWS)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "0".to_string());
 
-    let rating = document
+    let rating = details_doc
         .select(&SEL_RATING)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
@@ -106,13 +147,13 @@ pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
 
     let video = format!("https://www.youporn.com/embed/{id}");
 
-    let tags: Vec<String> = document
+    let tags: Vec<String> = details_doc
         .select(&SEL_TAGS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
 
-    let models: Vec<String> = document
+    let models: Vec<String> = details_doc
         .select(&SEL_MODELS)
         .map(|el| {
             el.text()
@@ -124,7 +165,7 @@ pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .filter(|s| !s.is_empty())
         .collect();
 
-    Ok(VideoResponse {
+    VideoResponse {
         success: true,
         data: VideoDetails {
             title,
@@ -142,7 +183,39 @@ pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         },
         source: link,
         assets: vec![video, image],
-    })
+    }
+}
+
+pub fn parse_youporn_get(body: &[u8]) -> Result<VideoResponse, AppError> {
+    let html_str = String::from_utf8_lossy(body);
+
+    if let (Some(head_slice), Some(details_slice)) = (
+        slice_youporn_get_head(&html_str),
+        slice_youporn_get_details(&html_str),
+    ) {
+        let head_doc = Html::parse_document(head_slice);
+        let details_doc = Html::parse_document(details_slice);
+        let raw = extract_youporn_get(&head_doc, &details_doc);
+        drop(head_doc);
+        drop(details_doc);
+
+        if raw.data.id != "None" && raw.data.title != "None" {
+            if raw.data.id.contains("video-inactive") || raw.source.contains("video-inactive") {
+                return Err(AppError::Scraper("Video not found or inactive".to_string()));
+            }
+            return Ok(raw);
+        }
+    }
+
+    let document = Html::parse_document(slice_before_footer(&html_str));
+    let raw = extract_youporn_get(&document, &document);
+    if raw.data.id.contains("video-inactive")
+        || raw.data.title == "None"
+        || raw.source.contains("video-inactive")
+    {
+        return Err(AppError::Scraper("Video not found or inactive".to_string()));
+    }
+    Ok(raw)
 }
 
 fn extract_youporn_search_items(document: &Html) -> Vec<SearchItem> {
@@ -211,7 +284,7 @@ fn extract_youporn_search_items(document: &Html) -> Vec<SearchItem> {
 
 pub fn parse_youporn_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
-    let sliced = slice_before_footer(&html_str);
+    let sliced = slice_youporn_search(&html_str);
     let mut items = {
         let document = Html::parse_document(sliced);
         extract_youporn_search_items(&document)
@@ -237,7 +310,6 @@ pub fn parse_youporn_search(body: &[u8], url: &str) -> Result<SearchResponse, Ap
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::util::slice_before_footer;
 
     const YOUPORN_GET_HTML: &str = r##"<!DOCTYPE html>
 <html>
@@ -275,9 +347,11 @@ mod tests {
 
     #[test]
     fn test_parse_youporn_get_inactive_and_footer_slice() {
-        let pruned = slice_before_footer(YOUPORN_GET_HTML);
-        assert!(pruned.contains("190798561"));
-        assert!(!pruned.contains("TrafficJunky Footer Ad"));
+        let head = slice_youporn_get_head(YOUPORN_GET_HTML).expect("head slice");
+        let details = slice_youporn_get_details(YOUPORN_GET_HTML).expect("details slice");
+        assert!(head.contains("190798561"));
+        assert!(details.contains("2.6M"));
+        assert!(!details.contains("TrafficJunky Footer Ad"));
 
         let res = parse_youporn_get(YOUPORN_GET_HTML.as_bytes()).expect("YouPorn get should pass");
         assert_eq!(res.data.id, "190798561");
@@ -300,11 +374,14 @@ mod tests {
     #[test]
     fn test_parse_youporn_search_and_fallback() {
         let url = "https://www.youporn.com/search/?query=teen";
-        let pruned = slice_before_footer(YOUPORN_SEARCH_HTML);
+        let with_chrome =
+            YOUPORN_SEARCH_HTML.replace("<body>", "<body><header>Header Bloat</header>");
+        let pruned = slice_youporn_search(&with_chrome);
+        assert!(!pruned.contains("Header Bloat"));
         assert!(!pruned.contains("TrafficJunky Footer Ad"));
 
-        let res = parse_youporn_search(YOUPORN_SEARCH_HTML.as_bytes(), url)
-            .expect("YouPorn search should pass");
+        let res =
+            parse_youporn_search(with_chrome.as_bytes(), url).expect("YouPorn search should pass");
         assert_eq!(res.data.len(), 1);
         assert_eq!(res.data[0].id, "205140451");
         assert_eq!(
@@ -314,9 +391,12 @@ mod tests {
         assert_eq!(res.data[0].duration.as_deref(), Some("05:45"));
         assert_eq!(res.data[0].views.as_deref(), Some("855K"));
 
-        let premature = format!("<!-- <footer> before search card -->\n{YOUPORN_SEARCH_HTML}");
+        let premature = format!(
+            "<article class=\"video-box pc\"><div id=\"pagination\">top</div></article>\n{YOUPORN_SEARCH_HTML}"
+        );
+        assert!(!slice_youporn_search(&premature).contains("205140451"));
         let recovered = parse_youporn_search(premature.as_bytes(), url)
-            .expect("Adaptive fallback must recover YouPorn items after premature <footer");
+            .expect("Adaptive fallback must recover YouPorn items after premature pagination");
         assert_eq!(recovered.data.len(), 1);
     }
 }

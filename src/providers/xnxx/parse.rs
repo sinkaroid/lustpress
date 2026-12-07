@@ -1,6 +1,9 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
-use crate::util::{second_to_minute, slice_before_footer, static_selector};
+use crate::util::{
+    second_to_minute, slice_before_footer, slice_head_meta, slice_list_window, slice_tag_window,
+    static_selector,
+};
 use regex::Regex;
 use scraper::{Html, Selector};
 use serde::Deserialize;
@@ -75,11 +78,42 @@ pub struct XnxxRelatedRaw {
     pub id: serde_json::Value,
 }
 
-pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
-    let html_str = String::from_utf8_lossy(body);
-    let document = Html::parse_document(slice_before_footer(&html_str));
+fn slice_xnxx_get_head(html: &str) -> Option<&str> {
+    slice_head_meta(html, &["property=\"og:", "application/ld+json"])
+}
 
-    let link = document
+fn slice_xnxx_get_details(html: &str) -> Option<&str> {
+    slice_tag_window(
+        html,
+        &[
+            "class=\"video-title\"",
+            "class=\"metadata\"",
+            "class=\"rating-total-txt\"",
+            "span class=\"vote-actions\"",
+            "class=\"is-keyword\"",
+            "class=\"is-pornstar\"",
+            "id=\"copy-video-embed\"",
+        ],
+        &[
+            "var video_related",
+            "html5player.",
+            "<div id=\"footer\"",
+            "id=\"footer\"",
+            "<footer",
+        ],
+    )
+}
+
+pub(crate) fn slice_xnxx_search(html: &str) -> &str {
+    slice_list_window(
+        html,
+        &["class=\"mozaique", "class=\"thumb-block"],
+        &["class=\"pagination", "<div id=\"footer\"", "<footer"],
+    )
+}
+
+fn extract_xnxx_get(html_str: &str, head_doc: &Html, details_doc: &Html) -> VideoResponse {
+    let link = head_doc
         .select(&SEL_OG_URL)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -88,7 +122,7 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
 
     let id = link.split(".com/").nth(1).unwrap_or("None").to_string();
 
-    let title = document
+    let title = head_doc
         .select(&SEL_OG_TITLE)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -96,14 +130,14 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .trim()
         .to_string();
 
-    let image = document
+    let image = head_doc
         .select(&SEL_OG_IMAGE)
         .next()
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let duration_sec: u64 = document
+    let duration_sec: u64 = head_doc
         .select(&SEL_OG_DURATION)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -111,7 +145,7 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .unwrap_or(0);
     let duration = second_to_minute(duration_sec);
 
-    let views_raw = document
+    let views_raw = details_doc
         .select(&SEL_VIEWS)
         .next()
         .map(|el| el.text().collect::<String>())
@@ -122,7 +156,7 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|| "None".to_string());
 
-    let rating = document
+    let rating = details_doc
         .select(&SEL_RATING)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
@@ -130,7 +164,7 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .unwrap_or_else(|| "None".to_string());
 
     let mut publish = "None".to_string();
-    if let Some(script) = document.select(&SEL_JSON_LD).next() {
+    if let Some(script) = head_doc.select(&SEL_JSON_LD).next() {
         let text: String = script.text().collect();
         if let Some(pos) = text.find("uploadDate") {
             let slice = &text[pos..];
@@ -140,7 +174,7 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         }
     }
 
-    let vote_actions: Vec<String> = document
+    let vote_actions: Vec<String> = details_doc
         .select(&SEL_VOTE_ACTIONS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .collect();
@@ -155,21 +189,21 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .unwrap_or_else(|| "None".to_string());
 
     let thumbnail = RE_THUMB_SLIDE
-        .captures(&html_str)
+        .captures(html_str)
         .map(|c| c[1].trim_matches('\'').trim_matches('"').to_string())
         .unwrap_or_else(|| "None".to_string());
 
     let bigimg = RE_THUMB_169
-        .captures(&html_str)
+        .captures(html_str)
         .map(|c| c[1].trim_matches('\'').trim_matches('"').to_string())
         .unwrap_or_else(|| "None".to_string());
 
     let video_url = RE_VIDEO_URL
-        .captures(&html_str)
+        .captures(html_str)
         .map(|c| c[1].trim_matches('\'').trim_matches('"').to_string())
         .unwrap_or_else(|| "None".to_string());
 
-    let embed = document
+    let embed = details_doc
         .select(&SEL_EMBED_INPUT)
         .next()
         .and_then(|el| el.value().attr("value"))
@@ -177,13 +211,13 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .map(|c| c[1].to_string())
         .unwrap_or_else(|| "None".to_string());
 
-    let tags: Vec<String> = document
+    let tags: Vec<String> = details_doc
         .select(&SEL_TAGS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
 
-    let models: Vec<String> = document
+    let models: Vec<String> = details_doc
         .select(&SEL_MODELS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
@@ -194,7 +228,7 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .filter(|s| s != "None" && !s.is_empty())
         .collect();
 
-    Ok(VideoResponse {
+    VideoResponse {
         success: true,
         data: VideoDetails {
             title,
@@ -212,7 +246,29 @@ pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         },
         source: link,
         assets,
-    })
+    }
+}
+
+pub fn parse_xnxx_get(body: &[u8]) -> Result<VideoResponse, AppError> {
+    let html_str = String::from_utf8_lossy(body);
+
+    if let (Some(head_slice), Some(details_slice)) = (
+        slice_xnxx_get_head(&html_str),
+        slice_xnxx_get_details(&html_str),
+    ) {
+        let head_doc = Html::parse_document(head_slice);
+        let details_doc = Html::parse_document(details_slice);
+        let res = extract_xnxx_get(&html_str, &head_doc, &details_doc);
+        drop(head_doc);
+        drop(details_doc);
+
+        if res.data.id != "None" && res.data.title != "None" {
+            return Ok(res);
+        }
+    }
+
+    let document = Html::parse_document(slice_before_footer(&html_str));
+    Ok(extract_xnxx_get(&html_str, &document, &document))
 }
 
 fn extract_xnxx_search_items(document: &Html) -> Vec<SearchItem> {
@@ -287,7 +343,7 @@ fn extract_xnxx_search_items(document: &Html) -> Vec<SearchItem> {
 
 pub fn parse_xnxx_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
-    let sliced = slice_before_footer(&html_str);
+    let sliced = slice_xnxx_search(&html_str);
     let mut items = {
         let document = Html::parse_document(sliced);
         extract_xnxx_search_items(&document)
@@ -361,7 +417,6 @@ pub fn parse_xnxx_related(body: &[u8], url: &str) -> Result<SearchResponse, AppE
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::util::slice_before_footer;
 
     const XNXX_GET_HTML: &str = r##"<!DOCTYPE html>
 <html>
@@ -412,9 +467,14 @@ mod tests {
 
     #[test]
     fn test_parse_xnxx_get_dual_invariants() {
-        let pruned = slice_before_footer(XNXX_GET_HTML);
-        assert!(pruned.contains("chainsaw_man_hentai"));
-        assert!(!pruned.contains("TrafficFactory"), "Footer must be severed");
+        let head = slice_xnxx_get_head(XNXX_GET_HTML).expect("head slice");
+        let details = slice_xnxx_get_details(XNXX_GET_HTML).expect("details slice");
+        assert!(head.contains("chainsaw_man_hentai"));
+        assert!(details.contains("Makima"));
+        assert!(
+            !details.contains("var video_related") && !details.contains("TrafficFactory"),
+            "Script and footer must be severed"
+        );
 
         let res = parse_xnxx_get(XNXX_GET_HTML.as_bytes()).expect("XNXX get parse should succeed");
         assert_eq!(res.data.id, "video-1crugx78/chainsaw_man_hentai");
@@ -432,11 +492,18 @@ mod tests {
     #[test]
     fn test_parse_xnxx_search_and_fallback() {
         let url = "https://www.xnxx.com/search/random/random";
-        let pruned = slice_before_footer(XNXX_SEARCH_HTML);
+        let with_chrome = XNXX_SEARCH_HTML
+            .replace("<body>", "<body><div class=\"pagination\">top</div>")
+            .replace(
+                "<div id=\"footer\">",
+                "<div class=\"pagination\">bottom</div><div id=\"footer\">",
+            );
+        let pruned = slice_xnxx_search(&with_chrome);
+        assert!(!pruned.contains("top</div>"));
+        assert!(!pruned.contains("bottom</div>"));
         assert!(!pruned.contains("TrafficFactory footer"));
 
-        let res =
-            parse_xnxx_search(XNXX_SEARCH_HTML.as_bytes(), url).expect("XNXX search should pass");
+        let res = parse_xnxx_search(with_chrome.as_bytes(), url).expect("XNXX search should pass");
         assert_eq!(res.data.len(), 1);
         assert_eq!(
             res.data[0].id,
@@ -447,9 +514,12 @@ mod tests {
             Some("https://www.xnxx.com/embedframe/78484523")
         );
 
-        let premature = format!("<!-- <footer> before search block -->\n{XNXX_SEARCH_HTML}");
+        let premature = format!(
+            "<div class=\"mozaique cust-nb-cols\"><div class=\"pagination\">top</div></div>\n{XNXX_SEARCH_HTML}"
+        );
+        assert!(!slice_xnxx_search(&premature).contains("video_1aq71na6"));
         let recovered = parse_xnxx_search(premature.as_bytes(), url)
-            .expect("Adaptive fallback must recover items after premature <footer");
+            .expect("Adaptive fallback must recover items after premature pagination");
         assert_eq!(recovered.data.len(), 1);
     }
 

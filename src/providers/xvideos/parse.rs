@@ -1,6 +1,9 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
-use crate::util::{second_to_minute, slice_before_footer, static_selector};
+use crate::util::{
+    second_to_minute, slice_before_footer, slice_head_meta, slice_list_window, slice_tag_window,
+    static_selector,
+};
 use regex::Regex;
 use scraper::{Html, Selector};
 use serde::Deserialize;
@@ -77,11 +80,55 @@ pub struct XvideosRelatedRaw {
     pub id: serde_json::Value,
 }
 
-pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
-    let html_str = String::from_utf8_lossy(body);
-    let document = Html::parse_document(slice_before_footer(&html_str));
+fn slice_xvideos_get_head(html: &str) -> Option<&str> {
+    slice_head_meta(html, &["property=\"og:", "application/ld+json"])
+}
 
-    let link = document
+fn slice_xvideos_get_meta(html: &str) -> Option<&str> {
+    slice_tag_window(
+        html,
+        &[
+            "video-metadata",
+            "video-tags-list",
+            "li class=\"model\"",
+            "id=\"v-views\"",
+        ],
+        &[
+            "var video_related",
+            "html5player.",
+            "<div id=\"footer\"",
+            "<footer",
+        ],
+    )
+}
+
+fn slice_xvideos_get_tabs(html: &str) -> Option<&str> {
+    slice_tag_window(
+        html,
+        &[
+            "id=\"video-tabs\"",
+            "id=\"v-views\"",
+            "class=\"rating-total-txt\"",
+        ],
+        &["<div id=\"footer\"", "id=\"footer\"", "<footer"],
+    )
+}
+
+pub(crate) fn slice_xvideos_search(html: &str) -> &str {
+    slice_list_window(
+        html,
+        &["class=\"mozaique", "class=\"frame-block thumb-block"],
+        &["class=\"pagination", "<div id=\"footer\"", "<footer"],
+    )
+}
+
+fn extract_xvideos_get(
+    html_str: &str,
+    head_doc: &Html,
+    meta_doc: &Html,
+    tabs_doc: &Html,
+) -> VideoResponse {
+    let link = head_doc
         .select(&SEL_OG_URL)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -95,7 +142,7 @@ pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         "None".to_string()
     };
 
-    let title = document
+    let title = head_doc
         .select(&SEL_OG_TITLE)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -103,14 +150,14 @@ pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .trim()
         .to_string();
 
-    let image = document
+    let image = head_doc
         .select(&SEL_OG_IMAGE)
         .next()
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let duration_sec: u64 = document
+    let duration_sec: u64 = head_doc
         .select(&SEL_OG_DURATION)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -118,14 +165,14 @@ pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .unwrap_or(0);
     let duration = second_to_minute(duration_sec);
 
-    let views = document
+    let views = tabs_doc
         .select(&SEL_VIEWS)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let rating = document
+    let rating = tabs_doc
         .select(&SEL_RATING)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
@@ -133,7 +180,7 @@ pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .unwrap_or_else(|| "None".to_string());
 
     let mut publish = "None".to_string();
-    if let Some(script) = document.select(&SEL_JSON_LD).next() {
+    if let Some(script) = head_doc.select(&SEL_JSON_LD).next() {
         let text: String = script.text().collect();
         if let Some(pos) = text.find("uploadDate") {
             let slice = &text[pos..];
@@ -143,14 +190,14 @@ pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         }
     }
 
-    let upvote = document
+    let upvote = tabs_doc
         .select(&SEL_UPVOTE)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let downvote = document
+    let downvote = tabs_doc
         .select(&SEL_DOWNVOTE)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
@@ -158,21 +205,21 @@ pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .unwrap_or_else(|| "None".to_string());
 
     let thumbnail = RE_THUMB_SLIDE
-        .captures(&html_str)
+        .captures(html_str)
         .map(|c| c[1].trim_matches('\'').trim_matches('"').to_string())
         .unwrap_or_else(|| "None".to_string());
 
     let bigimg = RE_THUMB_169
-        .captures(&html_str)
+        .captures(html_str)
         .map(|c| c[1].trim_matches('\'').trim_matches('"').to_string())
         .unwrap_or_else(|| "None".to_string());
 
     let video_url = RE_VIDEO_URL
-        .captures(&html_str)
+        .captures(html_str)
         .map(|c| c[1].trim_matches('\'').trim_matches('"').to_string())
         .unwrap_or_else(|| "None".to_string());
 
-    let embed = document
+    let embed = tabs_doc
         .select(&SEL_EMBED_INPUT)
         .next()
         .and_then(|el| el.value().attr("value"))
@@ -180,25 +227,40 @@ pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .map(|c| c[1].to_string())
         .unwrap_or_else(|| "None".to_string());
 
-    let tags: Vec<String> = document
+    let mut tags: Vec<String> = meta_doc
         .select(&SEL_TAGS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
+    if tags.is_empty() {
+        tags = tabs_doc
+            .select(&SEL_TAGS)
+            .map(|el| el.text().collect::<String>().trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
 
-    let models: Vec<String> = document
+    let mut models: Vec<String> = meta_doc
         .select(&SEL_MODELS)
         .filter_map(|el| el.value().attr("href"))
         .filter_map(|h| h.split('/').nth(2))
         .map(|s| s.to_string())
         .collect();
+    if models.is_empty() {
+        models = tabs_doc
+            .select(&SEL_MODELS)
+            .filter_map(|el| el.value().attr("href"))
+            .filter_map(|h| h.split('/').nth(2))
+            .map(|s| s.to_string())
+            .collect();
+    }
 
     let assets: Vec<String> = vec![embed, thumbnail, bigimg, video_url]
         .into_iter()
         .filter(|s| s != "None" && !s.is_empty())
         .collect();
 
-    Ok(VideoResponse {
+    VideoResponse {
         success: true,
         data: VideoDetails {
             title,
@@ -216,7 +278,38 @@ pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         },
         source: link,
         assets,
-    })
+    }
+}
+
+pub fn parse_xvideos_get(body: &[u8]) -> Result<VideoResponse, AppError> {
+    let html_str = String::from_utf8_lossy(body);
+
+    if let (Some(head_slice), Some(tabs_slice)) = (
+        slice_xvideos_get_head(&html_str),
+        slice_xvideos_get_tabs(&html_str),
+    ) {
+        let head_doc = Html::parse_document(head_slice);
+        let tabs_doc = Html::parse_document(tabs_slice);
+        let meta_doc = slice_xvideos_get_meta(&html_str).map(Html::parse_document);
+        let res = extract_xvideos_get(
+            &html_str,
+            &head_doc,
+            meta_doc.as_ref().unwrap_or(&tabs_doc),
+            &tabs_doc,
+        );
+        drop(meta_doc);
+        drop(tabs_doc);
+        drop(head_doc);
+
+        if res.data.id != "None" && res.data.title != "None" {
+            return Ok(res);
+        }
+    }
+
+    let document = Html::parse_document(slice_before_footer(&html_str));
+    Ok(extract_xvideos_get(
+        &html_str, &document, &document, &document,
+    ))
 }
 
 fn extract_xvideos_search_items(document: &Html) -> Vec<SearchItem> {
@@ -292,7 +385,7 @@ fn extract_xvideos_search_items(document: &Html) -> Vec<SearchItem> {
 
 pub fn parse_xvideos_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
-    let sliced = slice_before_footer(&html_str);
+    let sliced = slice_xvideos_search(&html_str);
     let mut items = {
         let document = Html::parse_document(sliced);
         extract_xvideos_search_items(&document)
@@ -366,7 +459,6 @@ pub fn parse_xvideos_related(body: &[u8], url: &str) -> Result<SearchResponse, A
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::util::slice_before_footer;
 
     const XVIDEOS_GET_HTML: &str = r##"<!DOCTYPE html>
 <html>
@@ -418,11 +510,14 @@ mod tests {
 
     #[test]
     fn test_parse_xvideos_get_dual_invariants() {
-        let pruned = slice_before_footer(XVIDEOS_GET_HTML);
-        assert!(pruned.contains("video.olpkhivb703"));
+        let head = slice_xvideos_get_head(XVIDEOS_GET_HTML).expect("head slice");
+        let meta = slice_xvideos_get_meta(XVIDEOS_GET_HTML).expect("meta slice");
+        let tabs = slice_xvideos_get_tabs(XVIDEOS_GET_HTML).expect("tabs slice");
+        assert!(head.contains("video.olpkhivb703"));
+        assert!(tabs.contains("674,201"));
         assert!(
-            !pruned.contains("Make money with XVIDEOS"),
-            "Footer must be severed"
+            !meta.contains("var video_related") && !tabs.contains("Make money with XVIDEOS"),
+            "Script and footer bloat must be severed"
         );
 
         let res = parse_xvideos_get(XVIDEOS_GET_HTML.as_bytes()).expect("XVideos get should pass");
@@ -445,11 +540,19 @@ mod tests {
     #[test]
     fn test_parse_xvideos_search_related_and_fallback() {
         let url = "https://www.xvideos.com/?k=hentai";
-        let pruned = slice_before_footer(XVIDEOS_SEARCH_HTML);
+        let with_chrome = XVIDEOS_SEARCH_HTML
+            .replace("<body>", "<body><div class=\"pagination\">top</div>")
+            .replace(
+                "<div id=\"footer\">",
+                "<div class=\"pagination\">bottom</div><div id=\"footer\">",
+            );
+        let pruned = slice_xvideos_search(&with_chrome);
+        assert!(!pruned.contains("top</div>"));
+        assert!(!pruned.contains("bottom</div>"));
         assert!(!pruned.contains("Make money with XVIDEOS"));
 
-        let res = parse_xvideos_search(XVIDEOS_SEARCH_HTML.as_bytes(), url)
-            .expect("XVideos search should pass");
+        let res =
+            parse_xvideos_search(with_chrome.as_bytes(), url).expect("XVideos search should pass");
         assert_eq!(res.data.len(), 1);
         assert_eq!(
             res.data[0].id,
@@ -460,9 +563,12 @@ mod tests {
             Some("https://www.xvideos.com/embedframe/92680489")
         );
 
-        let premature = format!("<!-- <footer marker before cards -->\n{XVIDEOS_SEARCH_HTML}");
+        let premature = format!(
+            "<div class=\"mozaique cust-nb-cols\"><div class=\"pagination\">top</div></div>\n{XVIDEOS_SEARCH_HTML}"
+        );
+        assert!(!slice_xvideos_search(&premature).contains("video_olpkhivb703"));
         let recovered = parse_xvideos_search(premature.as_bytes(), url)
-            .expect("Adaptive fallback must recover cards after premature <footer");
+            .expect("Adaptive fallback must recover cards after premature pagination");
         assert_eq!(recovered.data.len(), 1);
 
         let rel = parse_xvideos_related(

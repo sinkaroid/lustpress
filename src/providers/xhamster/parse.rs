@@ -1,6 +1,9 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
-use crate::util::{slice_before_footer, static_selector};
+use crate::util::{
+    find_earliest_tag_marker, slice_before_footer, slice_list_window, slice_tag_window,
+    static_selector,
+};
 use regex::Regex;
 use scraper::{Html, Selector};
 use serde::Deserialize;
@@ -70,11 +73,75 @@ pub struct XhamsterInitials {
     pub video_tags_component: Option<XhamsterVideoTagsComponent>,
 }
 
-pub fn parse_xhamster_get(body: &[u8]) -> Result<VideoResponse, AppError> {
-    let html_str = String::from_utf8_lossy(body);
-    let document = Html::parse_document(slice_before_footer(&html_str));
+fn slice_xhamster_get_head(html: &str) -> Option<&str> {
+    let head_end = find_earliest_tag_marker(
+        html,
+        0,
+        &["id='initials-script'", "id=\"initials-script\"", "</head>"],
+    )?;
+    let head_slice = &html[..head_end];
+    let head_start = find_earliest_tag_marker(
+        head_slice,
+        0,
+        &["rel=\"canonical\"", "rel='canonical'", "property=\"og:"],
+    )
+    .or_else(|| head_slice.find("<head"))
+    .unwrap_or(0);
+    Some(&html[head_start..head_end])
+}
 
-    let link = document
+fn slice_xhamster_get_date(html: &str) -> Option<&str> {
+    slice_tag_window(
+        html,
+        &["entity-info-container__date"],
+        &["</div>", "<footer", "id=\"footer\""],
+    )
+}
+
+fn extract_xhamster_initials_raw(html: &str) -> Option<&str> {
+    let id_pos = html
+        .find("id='initials-script'")
+        .or_else(|| html.find("id=\"initials-script\""))?;
+    let tag_gt = html.get(id_pos..)?.find('>')?;
+    let content_start = id_pos + tag_gt + 1;
+    let script_end = html.get(content_start..)?.find("</script>")?;
+    Some(&html[content_start..content_start + script_end])
+}
+
+pub(crate) fn slice_xhamster_search(html: &str) -> &str {
+    slice_list_window(
+        html,
+        &[
+            "class=\"thumb-list ",
+            "thumb-list__item",
+            "video-thumb__image-container",
+        ],
+        &[
+            "class=\"pager",
+            "data-testid=\"pagination\"",
+            "<footer",
+            "id=\"footer\"",
+        ],
+    )
+}
+
+fn parse_initials_json(raw_script: &str) -> Option<XhamsterInitials> {
+    let json_str = raw_script
+        .trim()
+        .trim_start_matches("window.initials =")
+        .trim_start_matches("window.initials=")
+        .trim_end_matches(';')
+        .trim();
+    serde_json::from_str::<XhamsterInitials>(json_str).ok()
+}
+
+fn extract_xhamster_get(
+    html_str: &str,
+    head_doc: &Html,
+    date_doc: Option<&Html>,
+    initials_raw: Option<&str>,
+) -> VideoResponse {
+    let link = head_doc
         .select(&SEL_CANONICAL)
         .next()
         .and_then(|el| el.value().attr("href"))
@@ -83,7 +150,7 @@ pub fn parse_xhamster_get(body: &[u8]) -> Result<VideoResponse, AppError> {
 
     let id = link.split('/').nth(4).unwrap_or("None").to_string();
 
-    let title = document
+    let title = head_doc
         .select(&SEL_OG_TITLE)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -91,7 +158,7 @@ pub fn parse_xhamster_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .trim()
         .to_string();
 
-    let image = document
+    let image = head_doc
         .select(&SEL_OG_IMAGE)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -99,59 +166,49 @@ pub fn parse_xhamster_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .to_string();
 
     let duration = RE_DURATION
-        .captures(&html_str)
+        .captures(html_str)
         .map(|c| c[1].to_string())
         .unwrap_or_else(|| "None".to_string());
 
     let views = RE_VIEWS
-        .captures(&html_str)
+        .captures(html_str)
         .map(|c| c[1].to_string())
         .unwrap_or_else(|| "None".to_string());
 
-    let publish = document
+    let publish = date_doc
+        .unwrap_or(head_doc)
         .select(&SEL_DATE_CONTAINER)
         .next()
         .and_then(|el| el.value().attr("data-tooltip"))
         .unwrap_or("None")
         .to_string();
 
-    // Parse initials JSON script
     let mut rating = "None".to_string();
     let mut upvote = "None".to_string();
     let mut downvote = "None".to_string();
     let mut tags = Vec::new();
     let mut models = Vec::new();
 
-    if let Some(script) = document.select(&SEL_INITIALS).next() {
-        let text: String = script.text().collect();
-        let json_str = text
-            .trim()
-            .trim_start_matches("window.initials =")
-            .trim_start_matches("window.initials=")
-            .trim_end_matches(';')
-            .trim();
-
-        if let Ok(initials) = serde_json::from_str::<XhamsterInitials>(json_str) {
-            if let Some(comp) = initials.rating_component.and_then(|r| r.rating_model) {
-                if let Some(val) = comp.value {
-                    rating = val.to_string();
-                }
-                if let Some(likes) = comp.likes {
-                    upvote = likes.to_string();
-                }
-                if let Some(dislikes) = comp.dislikes {
-                    downvote = dislikes.to_string();
-                }
+    if let Some(initials) = initials_raw.and_then(parse_initials_json) {
+        if let Some(comp) = initials.rating_component.and_then(|r| r.rating_model) {
+            if let Some(val) = comp.value {
+                rating = val.to_string();
             }
+            if let Some(likes) = comp.likes {
+                upvote = likes.to_string();
+            }
+            if let Some(dislikes) = comp.dislikes {
+                downvote = dislikes.to_string();
+            }
+        }
 
-            if let Some(tag_comp) = initials.video_tags_component.and_then(|v| v.tags) {
-                for t in tag_comp {
-                    if t.is_tag.unwrap_or(false) {
-                        tags.push(t.name.clone());
-                    }
-                    if t.is_pornstar.unwrap_or(false) {
-                        models.push(t.name);
-                    }
+        if let Some(tag_comp) = initials.video_tags_component.and_then(|v| v.tags) {
+            for t in tag_comp {
+                if t.is_tag.unwrap_or(false) {
+                    tags.push(t.name.clone());
+                }
+                if t.is_pornstar.unwrap_or(false) {
+                    models.push(t.name);
                 }
             }
         }
@@ -164,7 +221,7 @@ pub fn parse_xhamster_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         "None".to_string()
     };
 
-    Ok(VideoResponse {
+    VideoResponse {
         success: true,
         data: VideoDetails {
             title,
@@ -182,7 +239,36 @@ pub fn parse_xhamster_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         },
         source: link,
         assets: vec![video, image],
-    })
+    }
+}
+
+pub fn parse_xhamster_get(body: &[u8]) -> Result<VideoResponse, AppError> {
+    let html_str = String::from_utf8_lossy(body);
+    let direct_initials = extract_xhamster_initials_raw(&html_str);
+
+    if let Some(head_slice) = slice_xhamster_get_head(&html_str) {
+        let head_doc = Html::parse_document(head_slice);
+        let date_doc = slice_xhamster_get_date(&html_str).map(Html::parse_document);
+        let res = extract_xhamster_get(&html_str, &head_doc, date_doc.as_ref(), direct_initials);
+        drop(date_doc);
+        drop(head_doc);
+
+        if res.data.id != "None" && res.data.title != "None" {
+            return Ok(res);
+        }
+    }
+
+    let document = Html::parse_document(slice_before_footer(&html_str));
+    let script_text = document
+        .select(&SEL_INITIALS)
+        .next()
+        .map(|s| s.text().collect::<String>());
+    Ok(extract_xhamster_get(
+        &html_str,
+        &document,
+        None,
+        direct_initials.or(script_text.as_deref()),
+    ))
 }
 
 fn extract_xhamster_search_items(document: &Html) -> Vec<SearchItem> {
@@ -246,7 +332,7 @@ fn extract_xhamster_search_items(document: &Html) -> Vec<SearchItem> {
 
 pub fn parse_xhamster_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
-    let sliced = slice_before_footer(&html_str);
+    let sliced = slice_xhamster_search(&html_str);
     let mut items = {
         let document = Html::parse_document(sliced);
         extract_xhamster_search_items(&document)
@@ -272,7 +358,6 @@ pub fn parse_xhamster_search(body: &[u8], url: &str) -> Result<SearchResponse, A
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::util::slice_before_footer;
 
     const XHAMSTER_GET_HTML: &str = r##"<!DOCTYPE html>
 <html>
@@ -302,9 +387,12 @@ mod tests {
 
     #[test]
     fn test_parse_xhamster_get_initials_and_footer_slice() {
-        let pruned = slice_before_footer(XHAMSTER_GET_HTML);
-        assert!(pruned.contains("initials-script"));
-        assert!(!pruned.contains("xHamster Footer Navigation"));
+        let head = slice_xhamster_get_head(XHAMSTER_GET_HTML).expect("head slice");
+        assert!(head.contains("xhamster.com/videos/spx-x-family-animation-xhonCAu"));
+        assert!(!head.contains("xHamster Footer Navigation"));
+        let date = slice_xhamster_get_date(XHAMSTER_GET_HTML).expect("date slice");
+        assert!(date.contains("2024-03-15 10:00:00"));
+        assert!(!date.contains("xHamster Footer Navigation"));
 
         let res =
             parse_xhamster_get(XHAMSTER_GET_HTML.as_bytes()).expect("xHamster get should pass");
@@ -324,10 +412,22 @@ mod tests {
     #[test]
     fn test_parse_xhamster_search_fallback_and_challenge_error() {
         let url = "https://xhamster.com/search/arab";
-        let pruned = slice_before_footer(XHAMSTER_SEARCH_HTML);
-        assert!(!pruned.contains("xHamster Footer Navigation"));
+        let with_chrome = format!(
+            "<html><head><style>.nav{{}}</style></head><body><nav>Header Bloat</nav><div class=\"thumb-list x\">{}<div class=\"pager\">Next</div><footer>Footer</footer></body></html>",
+            XHAMSTER_SEARCH_HTML
+                .split("<body>")
+                .nth(1)
+                .unwrap()
+                .split("<footer")
+                .next()
+                .unwrap()
+        );
+        let pruned = slice_xhamster_search(&with_chrome);
+        assert!(!pruned.contains("Header Bloat"));
+        assert!(!pruned.contains("class=\"pager\""));
+        assert!(!pruned.contains("<footer>Footer"));
 
-        let res = parse_xhamster_search(XHAMSTER_SEARCH_HTML.as_bytes(), url)
+        let res = parse_xhamster_search(with_chrome.as_bytes(), url)
             .expect("xHamster search should pass");
         assert_eq!(res.data.len(), 1);
         assert_eq!(res.data[0].id, "arab-jiness-sakheen-xhN7Mnd");
@@ -339,9 +439,12 @@ mod tests {
             Some("https://xhamster.com/embed/xhN7Mnd")
         );
 
-        let premature = format!("<!-- <footer> before list -->\n{XHAMSTER_SEARCH_HTML}");
+        let premature = format!(
+            "<div class=\"thumb-list x\"><div class=\"pager\">premature</div></div>\n{XHAMSTER_SEARCH_HTML}"
+        );
+        assert!(!slice_xhamster_search(&premature).contains("arab-jiness-sakheen-xhN7Mnd"));
         let recovered = parse_xhamster_search(premature.as_bytes(), url)
-            .expect("Adaptive fallback must recover xHamster items after premature <footer");
+            .expect("Adaptive fallback must recover xHamster items after premature pager");
         assert_eq!(recovered.data.len(), 1);
 
         let challenge_html =

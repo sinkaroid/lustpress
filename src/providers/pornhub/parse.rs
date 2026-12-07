@@ -1,6 +1,9 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
-use crate::util::{second_to_minute, static_selector};
+use crate::util::{
+    find_earliest_tag_marker, find_first_prioritized_tag_marker, second_to_minute, slice_head_meta,
+    slice_tag_window, static_selector,
+};
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
@@ -31,18 +34,6 @@ static SEL_SEARCH_DURATION: LazyLock<Selector> = LazyLock::new(|| static_selecto
 static SEL_SEARCH_VIEWS: LazyLock<Selector> =
     LazyLock::new(|| static_selector("div.videoDetailsBlock span.views"));
 
-fn find_earliest_tag_marker(html: &str, from: usize, markers: &[&str]) -> Option<usize> {
-    let slice = html.get(from..)?;
-    markers
-        .iter()
-        .filter_map(|marker| {
-            let rel = slice.find(marker)?;
-            let abs = from + rel;
-            Some(html[from..abs].rfind('<').map_or(abs, |lt| from + lt))
-        })
-        .min()
-}
-
 const PH_GET_TAIL_MARKERS: &[&str] = &[
     "class=\"sideColumn\"",
     "recommendedVideos js-recommendedVideos",
@@ -60,23 +51,15 @@ pub(crate) fn slice_pornhub_get(html: &str) -> &str {
 }
 
 fn slice_pornhub_get_head(html: &str) -> Option<&str> {
-    let head_end = html.find("</head>").map(|p| p + 7)?;
-    let head_slice = &html[..head_end];
-    let head_start = head_slice
-        .find("<link rel=\"canonical\"")
-        .or_else(|| head_slice.find("<meta property=\"og:"))
-        .or_else(|| head_slice.find("<head"))
-        .unwrap_or(0);
-    Some(&html[head_start..head_end])
+    slice_head_meta(html, &["<link rel=\"canonical\"", "<meta property=\"og:"])
 }
 
 fn slice_pornhub_get_details(html: &str) -> Option<&str> {
-    let marker_pos = html
-        .find("class=\"title-container\"")
-        .or_else(|| html.find("<div class=\"views\""))?;
-    let start = html[..marker_pos].rfind('<').unwrap_or(marker_pos);
-    let end = find_earliest_tag_marker(html, start, PH_GET_TAIL_MARKERS).unwrap_or(html.len());
-    Some(&html[start..end])
+    slice_tag_window(
+        html,
+        &["class=\"title-container\"", "<div class=\"views\""],
+        PH_GET_TAIL_MARKERS,
+    )
 }
 
 /// Slices PornHub search/related HTML to the video list window before pagination and footer bloat.
@@ -84,13 +67,17 @@ pub(crate) fn slice_pornhub_search<'a>(html: &'a str, url: &str) -> &'a str {
     let is_related = url.contains("view_video.php");
 
     if is_related {
-        let start = html
-            .find("class=\"extraRelatedVid")
-            .or_else(|| html.find("class=\"sideColumn\""))
-            .or_else(|| html.find("recommendedVideos js-recommendedVideos"))
-            .or_else(|| html.find("class=\"recommendedVideos\""))
-            .and_then(|p| html[..p].rfind('<'))
-            .unwrap_or(0);
+        let start = find_first_prioritized_tag_marker(
+            html,
+            0,
+            &[
+                "class=\"extraRelatedVid",
+                "class=\"sideColumn\"",
+                "recommendedVideos js-recommendedVideos",
+                "class=\"recommendedVideos\"",
+            ],
+        )
+        .unwrap_or(0);
         let end = find_earliest_tag_marker(
             html,
             start,

@@ -1,6 +1,9 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
-use crate::util::{second_to_minute, slice_before_footer, static_selector};
+use crate::util::{
+    second_to_minute, slice_before_footer, slice_head_meta, slice_list_window, slice_tag_window,
+    static_selector,
+};
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
@@ -32,11 +35,58 @@ static SEL_SEARCH_IMG: LazyLock<Selector> = LazyLock::new(|| static_selector("im
 static SEL_SEARCH_DURATION: LazyLock<Selector> = LazyLock::new(|| static_selector("span.duration"));
 static SEL_SEARCH_VIEWS: LazyLock<Selector> = LazyLock::new(|| static_selector("span.video_count"));
 
-pub fn parse_redtube_get(body: &[u8]) -> Result<VideoResponse, AppError> {
-    let html_str = String::from_utf8_lossy(body);
-    let document = Html::parse_document(slice_before_footer(&html_str));
+fn slice_redtube_get_head(html: &str) -> Option<&str> {
+    slice_head_meta(
+        html,
+        &[
+            "rel=\"canonical\"",
+            "rel='canonical'",
+            "property=\"og:",
+            "name=\"twitter:player\"",
+        ],
+    )
+}
 
-    let link = document
+fn slice_redtube_get_details(html: &str) -> Option<&str> {
+    slice_tag_window(
+        html,
+        &[
+            "video_carousel_item",
+            "video_view_count",
+            "js_rating_percent",
+            "video-infobox-date-added",
+            "pornstarPopupWrapper",
+        ],
+        &[
+            "id=\"related_videos\"",
+            "id=\"recommended_videos\"",
+            "class=\"video_link",
+            "id=\"comments\"",
+            "id=\"footer_wrapper\"",
+            "<footer",
+        ],
+    )
+}
+
+pub(crate) fn slice_redtube_search(html: &str) -> &str {
+    slice_list_window(
+        html,
+        &[
+            "id=\"search_results_block\"",
+            "class=\"videoblock_list",
+            "class=\"video_link",
+        ],
+        &[
+            "id=\"w_pagination\"",
+            "class=\"pagination\"",
+            "id=\"footer_wrapper\"",
+            "<footer",
+        ],
+    )
+}
+
+fn extract_redtube_get(head_doc: &Html, details_doc: &Html) -> VideoResponse {
+    let link = head_doc
         .select(&SEL_CANONICAL)
         .next()
         .and_then(|el| el.value().attr("href"))
@@ -45,7 +95,7 @@ pub fn parse_redtube_get(body: &[u8]) -> Result<VideoResponse, AppError> {
 
     let id = link.split('/').nth(3).unwrap_or("None").to_string();
 
-    let title = document
+    let title = head_doc
         .select(&SEL_OG_TITLE)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -53,14 +103,14 @@ pub fn parse_redtube_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .trim()
         .to_string();
 
-    let image = document
+    let image = head_doc
         .select(&SEL_OG_IMAGE)
         .next()
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let duration_sec: u64 = document
+    let duration_sec: u64 = head_doc
         .select(&SEL_OG_DURATION)
         .next()
         .and_then(|el| el.value().attr("content"))
@@ -68,21 +118,21 @@ pub fn parse_redtube_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .unwrap_or(0);
     let duration = second_to_minute(duration_sec);
 
-    let views = document
+    let views = details_doc
         .select(&SEL_VIEWS)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let rating = document
+    let rating = details_doc
         .select(&SEL_RATING)
         .next()
         .and_then(|el| el.value().attr("data-percent"))
         .map(|p| format!("{p}%"))
         .unwrap_or_else(|| "None".to_string());
 
-    let publish = document
+    let publish = details_doc
         .select(&SEL_PUBLISH)
         .next()
         .map(|el| {
@@ -95,21 +145,21 @@ pub fn parse_redtube_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let video = document
+    let video = head_doc
         .select(&SEL_PLAYER)
         .next()
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let tags: Vec<String> = document
+    let tags: Vec<String> = details_doc
         .select(&SEL_TAGS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
 
     let mut models: Vec<String> = Vec::new();
-    for el in document.select(&SEL_MODELS) {
+    for el in details_doc.select(&SEL_MODELS) {
         let name = el.text().collect::<String>().trim().to_string();
         if !name.is_empty()
             && !name.contains("Subscribe")
@@ -120,7 +170,7 @@ pub fn parse_redtube_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         }
     }
 
-    Ok(VideoResponse {
+    VideoResponse {
         success: true,
         data: VideoDetails {
             title,
@@ -138,7 +188,29 @@ pub fn parse_redtube_get(body: &[u8]) -> Result<VideoResponse, AppError> {
         },
         source: link,
         assets: vec![video, image],
-    })
+    }
+}
+
+pub fn parse_redtube_get(body: &[u8]) -> Result<VideoResponse, AppError> {
+    let html_str = String::from_utf8_lossy(body);
+
+    if let (Some(head_slice), Some(details_slice)) = (
+        slice_redtube_get_head(&html_str),
+        slice_redtube_get_details(&html_str),
+    ) {
+        let head_doc = Html::parse_document(head_slice);
+        let details_doc = Html::parse_document(details_slice);
+        let res = extract_redtube_get(&head_doc, &details_doc);
+        drop(head_doc);
+        drop(details_doc);
+
+        if res.data.id != "None" && res.data.title != "None" {
+            return Ok(res);
+        }
+    }
+
+    let document = Html::parse_document(slice_before_footer(&html_str));
+    Ok(extract_redtube_get(&document, &document))
 }
 
 fn extract_redtube_search_items(document: &Html) -> Vec<SearchItem> {
@@ -212,7 +284,7 @@ fn extract_redtube_search_items(document: &Html) -> Vec<SearchItem> {
 
 pub fn parse_redtube_search(body: &[u8], url: &str) -> Result<SearchResponse, AppError> {
     let html_str = String::from_utf8_lossy(body);
-    let sliced = slice_before_footer(&html_str);
+    let sliced = slice_redtube_search(&html_str);
     let mut items = {
         let document = Html::parse_document(sliced);
         extract_redtube_search_items(&document)
@@ -238,7 +310,6 @@ pub fn parse_redtube_search(body: &[u8], url: &str) -> Result<SearchResponse, Ap
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::util::slice_before_footer;
 
     const REDTUBE_GET_HTML: &str = r##"<!DOCTYPE html>
 <html>
@@ -279,10 +350,12 @@ mod tests {
 
     #[test]
     fn test_parse_redtube_get_dual_invariants() {
-        let pruned = slice_before_footer(REDTUBE_GET_HTML);
-        assert!(pruned.contains("42763661"));
+        let head = slice_redtube_get_head(REDTUBE_GET_HTML).expect("head slice");
+        let details = slice_redtube_get_details(REDTUBE_GET_HTML).expect("details slice");
+        assert!(head.contains("42763661"));
+        assert!(details.contains("2.1M Views"));
         assert!(
-            !pruned.contains("Redtube Footer Bloat"),
+            !details.contains("Redtube Footer Bloat"),
             "#footer_wrapper must be severed"
         );
 
@@ -303,24 +376,28 @@ mod tests {
     #[test]
     fn test_parse_redtube_search_sever_footer_promo_and_fallback() {
         let url = "https://www.redtube.com/?search=asian";
-        let pruned = slice_before_footer(REDTUBE_SEARCH_HTML);
+        let with_header = REDTUBE_SEARCH_HTML.replace("<ul>", "<nav>Top Chrome</nav><ul>");
+        let pruned = slice_redtube_search(&with_header);
+        assert!(!pruned.contains("Top Chrome"));
         assert!(
             !pruned.contains("Footer Promo"),
             "Footer plw promo links must be severed"
         );
 
-        let res = parse_redtube_search(REDTUBE_SEARCH_HTML.as_bytes(), url)
-            .expect("RedTube search should pass");
+        let res =
+            parse_redtube_search(with_header.as_bytes(), url).expect("RedTube search should pass");
         assert_eq!(res.data.len(), 1);
         assert_eq!(res.data[0].id, "240143801");
         assert_eq!(res.data[0].title.as_deref(), Some("Sexy Chinese Babe"));
         assert_eq!(res.data[0].duration.as_deref(), Some("15:10"));
         assert_eq!(res.data[0].views.as_deref(), Some("33.8K"));
 
-        let premature = format!("<!-- id=\"footer_wrapper\" comment -->\n{REDTUBE_SEARCH_HTML}");
-        assert!(!slice_before_footer(&premature).contains("240143801"));
+        let premature = format!(
+            "<div class=\"videoblock_list\"><div id=\"w_pagination\">top</div></div>\n{REDTUBE_SEARCH_HTML}"
+        );
+        assert!(!slice_redtube_search(&premature).contains("240143801"));
         let recovered = parse_redtube_search(premature.as_bytes(), url)
-            .expect("Adaptive fallback must recover items after premature footer marker");
+            .expect("Adaptive fallback must recover items after premature pagination marker");
         assert!(recovered.data.iter().any(|item| item.id == "240143801"));
     }
 }
