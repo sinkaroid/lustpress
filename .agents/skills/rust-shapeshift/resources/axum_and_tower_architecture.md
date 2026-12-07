@@ -66,15 +66,22 @@ async fn main() -> anyhow::Result<()> {
 
 async fn shutdown_signal() {
     let ctrl_c = async {
-        signal::ctrl_c().await.expect("Failed to install Ctrl+C handler");
+        if let Err(err) = signal::ctrl_c().await {
+            tracing::warn!("Failed to install Ctrl+C handler: {err}");
+        }
     };
 
     #[cfg(unix)]
     let terminate = async {
-        signal::unix::signal(signal::unix::SignalKind::terminate())
-            .expect("Failed to install SIGTERM handler")
-            .recv()
-            .await;
+        match signal::unix::signal(signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(err) => {
+                tracing::warn!("Failed to install SIGTERM handler: {err}");
+                std::future::pending::<()>().await;
+            }
+        }
     };
 
     #[cfg(not(unix))]
@@ -143,3 +150,12 @@ impl IntoResponse for AppError {
     }
 }
 ```
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Axum 0.8 + `Arc<AppState>` + Tower Layers** | Strong type-safe extractors, zero-copy state sharing, ecosystem alignment | Multi-threaded Tokio runtime burns ~10–30MB baseline RSS; overkill for simple polling | Use for Archetype A web APIs/gateways; skip in favor of Koburi `std::net` for sub-5MB sidecars |
+| **Trimmed `tower-http` Features + `thiserror` Mapping** | Keeps compile times fast and prevents unused middleware overhead | Changing middleware layer order alters timeout/CORS behavior on errors | Always trim unused features (`cors` only if trace/timeout unneeded); audit layer order carefully |

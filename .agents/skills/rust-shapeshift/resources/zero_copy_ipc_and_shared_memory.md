@@ -97,3 +97,11 @@ impl SharedMemoryBuffer {
 - [ ] Stale socket files cleaned up on process startup before binding `UnixListener`.
 - [ ] Large multi-megabyte inter-process transfers use memory-mapped files (`memmap2`) instead of JSON over HTTP.
 - [ ] File permissions on socket files restricted to the designated service user group.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Unix Domain Sockets (UDS) / `memmap2` IPC** | Bypasses TCP/IP stack overhead and serialization copies on local host | Same-host only (cannot scale across separate containers/nodes without shared volume/network); Windows UDS ergonomics differ | Use for co-located Linux sidecars/daemons; use TCP/gRPC for distributed services |

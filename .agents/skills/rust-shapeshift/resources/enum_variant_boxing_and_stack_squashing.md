@@ -134,3 +134,11 @@ const _: () = assert!(
 2. If the size difference between the smallest and largest variant exceeds **128 bytes**, box the largest variant.
 3. For recursive data structures (trees, ASTs, JSON representations), always box child enum nodes.
 4. Enforce `const _: () = assert!(size_of::<MyEnum>() <= BUDGET);` for core protocol types.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Boxing Oversized Enum Variants (`Box<T>`)** | Prevents `Future` / stack-frame multiplication across all async tasks | Adds 1 heap allocation when the rare large variant is constructed | Box rare variants >128B (especially inside async state machines); skip if the large variant is the hot path |

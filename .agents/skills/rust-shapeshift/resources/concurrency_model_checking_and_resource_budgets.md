@@ -168,3 +168,12 @@ Watch for:
 1. **Long Poll Times**: Tasks showing poll durations > 1ms. Identify the offending function and offload it to `tokio::task::spawn_blocking` or `rayon`.
 2. **High Busy/Idle Ratio**: Indicates that workers are saturated with computation rather than waiting on non-blocking I/O.
 3. **Woken Without Progress**: Tasks scheduled frequently by poorly configured timers or channels without actual work ready.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Upfront Physical RSS Budget Math** | Prevents Linux `OOMKilled` (Exit 137) before production deploy | Conservative estimates may under-utilize available RAM if buffers are rarely full | Always calculate for strict-RAM pods/VPS (`<=512MB`) or high-connection WebSockets |
+| **Loom Deterministic Model Checking** | Exhaustively catches subtle atomic ordering & deadlock bugs | Exponential state explosion limits Loom to small isolated concurrency primitives | Use on custom lock-free structures/atomics; skip on high-level Axum handlers |

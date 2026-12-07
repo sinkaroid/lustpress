@@ -93,24 +93,20 @@ WORKDIR /app
 # Copy ONLY the compiled binary from builder stage
 COPY --from=builder /usr/src/app/target/release/app_binary /app/app_binary
 
-# CRITICAL RUNTIME CONFIGURATION:
-# 1. Baseline Mandatory: Bounded glibc arenas to eliminate multi-threaded RSS fragmentation
-ENV MALLOC_ARENA_MAX=2
+# Keep native Tokio & glibc defaults in Dockerfile; pass tuning via `docker run -e` when needed:
 ENV PORT=3000
 
 # --------------------------------------------------------
-# OPTIONAL SITUATIONAL KNOBS (NON-MANDATORY):
-# (See resources/memory_allocator_tuning.md for detailed trade-offs)
+# OPTIONAL DEPLOY-TIME TUNING (Ask user if workload is private/low-traffic vs busy public API):
+# (See resources/memory_allocator_tuning.md for conditional decision guide)
 # --------------------------------------------------------
-# Clamp Tokio runtime to match container CPU quotas:
-# ENV TOKIO_WORKER_THREADS=2
-#
-# Direct kernel munmap for large buffers >= 128KB (note trailing underscore):
-# ENV MALLOC_MMAP_THRESHOLD_=131072
-#
-# Aggressive auto-trim for heap top (note trailing underscores):
-# ENV MALLOC_TRIM_THRESHOLD_=65536
-# ENV MALLOC_TOP_PAD_=65536
+# Only pass these via `docker run -e` for private / low-traffic / tight-RSS containers:
+# -e MALLOC_ARENA_MAX=2
+# -e MALLOC_MMAP_THRESHOLD_=131072
+# -e MALLOC_TRIM_THRESHOLD_=131072
+# -e MALLOC_TOP_PAD_=65536
+# -e TOKIO_WORKER_THREADS=2
+# -e MALLOC_TRIM=true               (Opt-in offloaded malloc_trim(0))
 
 EXPOSE 3000
 
@@ -130,9 +126,9 @@ CMD ["/app/app_binary"]
 
 ---
 
-## 4. Allocator & Concurrency Knobs: Baseline vs Non-Mandatory Tuning
+## 4. Allocator & Concurrency Knobs: Conditional Opt-In & Blast Radius
 
 > [!NOTE]
-> **Tuning Discipline: Never Blindly Add Every Variable**
-> - **Mandatory Baseline**: `ENV MALLOC_ARENA_MAX=2` should be present in virtually every containerized multi-threaded Rust service targeting Linux glibc to avoid 8x arena fragmentation.
-> - **Non-Mandatory Situational Knobs**: `MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`, `MALLOC_TOP_PAD_`, and `TOKIO_WORKER_THREADS` are **optional**. They represent conscious trade-offs between physical RSS reduction and kernel syscall overhead (`mmap`/`munmap`/`sbrk`). Consult [`memory_allocator_tuning.md`](memory_allocator_tuning.md) before enabling them.
+> **Smart Decision Rule: Check Repo Scope, Hardware & SLA Before Tuning**
+> - **Default Image (Especially Public OSS / Published Images)**: Keep `Dockerfile` free of hardcoded `MALLOC_*` and `TOKIO_WORKER_THREADS` overrides so downstream users on varied hardware keep native multi-core Tokio scaling and user-space heap reuse without extra `mmap`/`munmap` syscalls.
+> - **Opt-In via `docker run -e` (Private / Tight-RSS / Cgroup-Constrained)**: Only suggest `MALLOC_ARENA_MAX=2`, `MALLOC_MMAP_THRESHOLD_=131072`, `MALLOC_TRIM_THRESHOLD_=131072`, `MALLOC_TOP_PAD_=65536` (and optionally `TOKIO_WORKER_THREADS` matched to container vCPU or `MALLOC_TRIM=true`) after confirming hardware limits, co-located services, and latency tolerance with the user. Consult [`memory_allocator_tuning.md`](memory_allocator_tuning.md) for full Pros & Cons.

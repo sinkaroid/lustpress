@@ -27,6 +27,63 @@ pub fn build_xhamster_url(id: &str) -> String {
     }
 }
 
+pub async fn fetch_get(state: &AppState, id: &str) -> Result<VideoResponse, AppError> {
+    let url = build_xhamster_url(id);
+    let cache_key = format!("v2:video:{url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &url, parse::parse_xhamster_get)
+        .await
+}
+
+pub async fn fetch_search(
+    state: &AppState,
+    key: &str,
+    page: u32,
+) -> Result<SearchResponse, AppError> {
+    let encoded_key = encode_query(key);
+    let url = if page <= 1 {
+        format!("https://xhamster.com/search/{encoded_key}")
+    } else {
+        format!("https://xhamster.com/search/{encoded_key}?page={page}")
+    };
+    let cache_key = format!("v2:list:{url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &url, |b| parse::parse_xhamster_search(b, &url))
+        .await
+}
+
+pub async fn fetch_related(state: &AppState, id: &str) -> Result<SearchResponse, AppError> {
+    let url = build_xhamster_url(id);
+    let cache_key = format!("v2:list:{url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &url, |b| parse::parse_xhamster_search(b, &url))
+        .await
+}
+
+pub async fn fetch_random(state: &AppState) -> Result<VideoResponse, AppError> {
+    let newest_url = "https://xhamster.com/newest";
+    let list_key = format!("v2:list:{newest_url}");
+    let search_res: SearchResponse = state
+        .fetch
+        .fetch_parsed(&list_key, newest_url, |b| {
+            parse::parse_xhamster_search(b, newest_url)
+        })
+        .await?;
+
+    if search_res.data.is_empty() {
+        return Err(AppError::Scraper(
+            "No videos found on newest page".to_string(),
+        ));
+    }
+
+    let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % search_res.data.len();
+    let random_item = &search_res.data[idx];
+    fetch_get(state, &random_item.id).await
+}
+
 pub async fn get_handler(
     State(state): State<AppState>,
     SafeQuery(query): SafeQuery<IdQuery>,
@@ -34,10 +91,7 @@ pub async fn get_handler(
     if !is_valid_id(&query.id) {
         return Err(AppError::Validation("Invalid video ID format".to_string()));
     }
-    let url = build_xhamster_url(&query.id);
-    let body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_xhamster_get(&body)?;
-    Ok(Json(res))
+    Ok(Json(fetch_get(&state, &query.id).await?))
 }
 
 pub async fn search_handler(
@@ -50,17 +104,7 @@ pub async fn search_handler(
         ));
     }
     let page: u32 = query.page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-    let encoded_key = encode_query(&query.key);
-
-    let url = if page <= 1 {
-        format!("https://xhamster.com/search/{encoded_key}")
-    } else {
-        format!("https://xhamster.com/search/{encoded_key}?page={page}")
-    };
-
-    let body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_xhamster_search(&body, &url)?;
-    Ok(Json(res))
+    Ok(Json(fetch_search(&state, &query.key, page).await?))
 }
 
 pub async fn related_handler(
@@ -70,32 +114,13 @@ pub async fn related_handler(
     if !is_valid_id(&query.id) {
         return Err(AppError::Validation("Invalid video ID format".to_string()));
     }
-    let url = build_xhamster_url(&query.id);
-    let body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_xhamster_search(&body, &url)?;
-    Ok(Json(res))
+    Ok(Json(fetch_related(&state, &query.id).await?))
 }
 
 pub async fn random_handler(
     State(state): State<AppState>,
 ) -> Result<Json<VideoResponse>, AppError> {
-    let newest_url = "https://xhamster.com/newest";
-    let body = state.fetch.fetch_body(newest_url).await?;
-    let search_res = parse::parse_xhamster_search(&body, newest_url)?;
-
-    if search_res.data.is_empty() {
-        return Err(AppError::Scraper(
-            "No videos found on newest page".to_string(),
-        ));
-    }
-
-    let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % search_res.data.len();
-    let random_item = &search_res.data[idx];
-
-    let url = format!("https://xhamster.com/videos/{}", random_item.id);
-    let video_body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_xhamster_get(&video_body)?;
-    Ok(Json(res))
+    Ok(Json(fetch_random(&state).await?))
 }
 
 pub fn routes() -> Router<AppState> {

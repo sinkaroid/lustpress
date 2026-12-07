@@ -160,3 +160,11 @@ impl SecureGatewayConnection<Authenticated> {
    - Never use runtime flags like `is_authenticated: bool` or `state: u8` when states can be modeled statically via typestates. Compile-time states have **zero runtime memory footprint and zero branch misprediction penalty**.
 3. **Static Size Verification**:
    - Verify that enum variants are balanced using `static_assertions::assert_type_size!`. If one variant is significantly larger (>128 bytes), box only that rare variant to keep the main enum discriminant compact on the stack.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`enum_dispatch` vs `Box<dyn Trait>`** | Eliminates vtable indirection and enables inlining | Closed set of variants (cannot register external runtime plugins); enum size equals largest variant unless boxed | Use for known closed sets of providers/states; keep `dyn Trait` for open plugin systems or I-cache cold paths |

@@ -1,9 +1,9 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
 use crate::util::second_to_minute;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct EpornerThumb {
     pub size: Option<String>,
     pub width: Option<u32>,
@@ -11,7 +11,7 @@ pub struct EpornerThumb {
     pub src: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct EpornerApiVideo {
     pub id: String,
     pub title: Option<String>,

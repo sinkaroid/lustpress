@@ -1,6 +1,6 @@
 # Streaming File I/O, Archival, and Compression
 
-Loading entire files or large payloads into memory (`Vec<u8>`) during uploads, downloads, or report generation (CSV, JSON, Parquet) creates severe RSS spikes. Realizing extreme memory efficiency requires zero-copy streaming through chunked asynchronous buffers and streaming encoders.
+Loading entire files or large payloads into memory (`Vec<u8>`) during uploads, downloads, or report generation (CSV, JSON, Parquet) creates severe RSS spikes. Realizing optimal memory efficiency requires zero-copy streaming through chunked asynchronous buffers and streaming encoders.
 
 ---
 
@@ -95,3 +95,11 @@ pub async fn export_large_csv_stream() -> Response {
 - [ ] Switched in-memory compression (`zstd::encode_all`) to streaming encoders (`ZstdEncoder` / `GzipEncoder`).
 - [ ] Configured HTTP download/export endpoints to return chunked `Body::from_stream`.
 - [ ] Multipart file uploads stream directly to disk or S3 without intermediate RAM accumulation.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Chunked `tokio::fs` + `async-compression` Streams** | Compresses/serves multi-GB files in ~64KB RAM | Compression itself is CPU-heavy (can saturate cores under many concurrent streams) | Always stream large files/exports; never buffer whole blobs or run heavy sync compression on Tokio worker threads |

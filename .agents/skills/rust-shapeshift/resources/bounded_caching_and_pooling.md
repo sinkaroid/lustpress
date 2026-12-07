@@ -40,6 +40,11 @@ impl CacheService {
         self.cache.insert(key.to_string(), val).await;
     }
 }
+
+// NOTE on Payload Compression (CACHE_COMPRESS):
+// Do NOT enable synchronous gzip/zstd compression by default on every cache hit/miss.
+// Running synchronous compression directly on Tokio worker threads burns CPU and increases p99 latency.
+// Keep CACHE_COMPRESS=false (opt-in), and if enabled, offload payloads > 16 KiB to tokio::task::spawn_blocking.
 ```
 
 ---
@@ -58,14 +63,10 @@ pub fn build_http_client(user_agent: &str) -> reqwest::Client {
 
     reqwest::Client::builder()
         .default_headers(headers)
-        .pool_idle_timeout(Duration::from_secs(90))
-        .pool_max_idle_per_host(10)
         .tcp_keepalive(Duration::from_secs(60))
         .timeout(Duration::from_secs(15))
-        .gzip(true)
-        .deflate(true)
         .build()
-        .expect("Failed to build HTTP client")
+        .unwrap_or_default()
 }
 ```
 
@@ -103,3 +104,12 @@ pub async fn telemetry_middleware(req: Request<Body>, next: Next) -> Response {
     next.run(req).await
 }
 ```
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Bounded `moka` Cache (`max_capacity` / byte weight)** | Hard memory ceiling prevents OOM while serving hot hits in nanoseconds | Evicts entries under small budgets; opt-in `CACHE_COMPRESS` burns CPU if not offloaded to `spawn_blocking` | Use for deterministic read-heavy responses; skip/bypass lookup on `/random` or volatile endpoints |
+| **Singleton `reqwest::Client` (Default Pool)** | Reuses TCP/TLS connections across handlers without socket exhaustion | Capping `pool_max_idle_per_host` too low (e.g. `10`) causes handshake churn under burst load | Always share one client in `AppState`; leave `pool_max_idle_per_host` at `reqwest` default unless FD limits demand a cap |

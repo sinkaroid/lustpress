@@ -18,6 +18,51 @@ pub struct SearchQuery {
     pub page: Option<String>,
 }
 
+pub async fn fetch_get(state: &AppState, id: &str) -> Result<VideoResponse, AppError> {
+    let url = format!("https://www.pornhub.com/view_video.php?viewkey={id}");
+    let cache_key = format!("v2:video:{url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &url, parse::parse_pornhub_get)
+        .await
+}
+
+pub async fn fetch_search(
+    state: &AppState,
+    key: &str,
+    page: u32,
+) -> Result<SearchResponse, AppError> {
+    let encoded_key = encode_query(key);
+    let url = if page <= 1 {
+        format!("https://www.pornhub.com/video/search?search={encoded_key}")
+    } else {
+        format!("https://www.pornhub.com/video/search?search={encoded_key}&page={page}")
+    };
+    let cache_key = format!("v2:list:{url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &url, |b| parse::parse_pornhub_search(b, &url))
+        .await
+}
+
+pub async fn fetch_related(state: &AppState, id: &str) -> Result<SearchResponse, AppError> {
+    let url = format!("https://www.pornhub.com/view_video.php?viewkey={id}");
+    let cache_key = format!("v2:list:{url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &url, |b| parse::parse_pornhub_search(b, &url))
+        .await
+}
+
+pub async fn fetch_random(state: &AppState) -> Result<VideoResponse, AppError> {
+    let url = "https://www.pornhub.com/video/random";
+    let cache_key = format!("v2:video:{url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, url, parse::parse_pornhub_get)
+        .await
+}
+
 pub async fn get_handler(
     State(state): State<AppState>,
     SafeQuery(query): SafeQuery<IdQuery>,
@@ -25,13 +70,7 @@ pub async fn get_handler(
     if !is_valid_id(&query.id) {
         return Err(AppError::Validation("Invalid video ID format".to_string()));
     }
-    let url = format!(
-        "https://www.pornhub.com/view_video.php?viewkey={}",
-        query.id
-    );
-    let body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_pornhub_get(&body)?;
-    Ok(Json(res))
+    Ok(Json(fetch_get(&state, &query.id).await?))
 }
 
 pub async fn search_handler(
@@ -44,17 +83,7 @@ pub async fn search_handler(
         ));
     }
     let page: u32 = query.page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-    let encoded_key = encode_query(&query.key);
-
-    let url = if page <= 1 {
-        format!("https://www.pornhub.com/video/search?search={encoded_key}")
-    } else {
-        format!("https://www.pornhub.com/video/search?search={encoded_key}&page={page}")
-    };
-
-    let body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_pornhub_search(&body, &url)?;
-    Ok(Json(res))
+    Ok(Json(fetch_search(&state, &query.key, page).await?))
 }
 
 pub async fn related_handler(
@@ -64,22 +93,13 @@ pub async fn related_handler(
     if !is_valid_id(&query.id) {
         return Err(AppError::Validation("Invalid video ID format".to_string()));
     }
-    let url = format!(
-        "https://www.pornhub.com/view_video.php?viewkey={}",
-        query.id
-    );
-    let body = state.fetch.fetch_body(&url).await?;
-    let res = parse::parse_pornhub_search(&body, &url)?;
-    Ok(Json(res))
+    Ok(Json(fetch_related(&state, &query.id).await?))
 }
 
 pub async fn random_handler(
     State(state): State<AppState>,
 ) -> Result<Json<VideoResponse>, AppError> {
-    let url = "https://www.pornhub.com/video/random";
-    let body = state.fetch.fetch_body(url).await?;
-    let res = parse::parse_pornhub_get(&body)?;
-    Ok(Json(res))
+    Ok(Json(fetch_random(&state).await?))
 }
 
 pub fn routes() -> Router<AppState> {

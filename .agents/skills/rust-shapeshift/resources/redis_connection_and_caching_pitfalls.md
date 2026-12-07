@@ -228,3 +228,11 @@ CMD ["redis-server", "--requirepass", "app_secret_password"]
 ```env
 REDIS_URL=redis://:app_secret_password@127.0.0.1:6379
 ```
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Async Startup `PING` + `Moka` Fallback + URL Masking** | Prevents boot freezes, survives Redis outages, and stops password leaks | In-memory fallback is per-pod and increases local RAM usage while Redis is down | Always use when Redis is optional/shared; keep `sanitize_url_credentials` shared across `REDIS_URL` & `PROXY_URL` |

@@ -120,3 +120,12 @@ pub fn is_sheddable_route(path: &str) -> bool {
 - [ ] Configured fast-fail `503 Service Unavailable` with `Retry-After` header before parsing bodies.
 - [ ] Priority routes (checkout, health probes) bypass shedding guards.
 - [ ] Drop guard ensures in-flight counters decrement even on unexpected panic or cancellation.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Little's Law Dynamic Concurrency Limit** | Prevents queue pileup, OOM, and latency collapse under traffic spikes | Over-aggressive gradient feedback can throttle valid bursts or reject healthy slow upstreams | Use on public/shared services facing bursty load; skip on low-QPS internal tools or single-consumer queue workers |
+| **Fast-Fail `503` Load Shedding** | Protects p99 latency and keeps health probes responsive before parsing bodies | Returns `503` to excess callers instead of queuing | Use when downstream capacity is saturated; skip for background batch jobs where queuing/retry is preferred |

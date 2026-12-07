@@ -14,39 +14,36 @@ By default, `tokio::runtime::Builder::new_multi_thread()` or `#[tokio::main]` ca
 2. Catastrophic context-switching thrashing.
 3. Severe CFS bandwidth throttling, driving latency from milliseconds into seconds.
 
-### The Solution: Quota-Aware Runtime Sizing
-Explicitly cap Tokio worker threads based on container CPU limits or environment variables:
+### The Solution: Quota-Aware Runtime Sizing (Opt-In Env Override, Native Default)
+Allow `TOKIO_WORKER_THREADS` to be injected via Kubernetes manifest `env:` when a pod has a strict fractional CPU limit (`limits.cpu: "1"` or `"2"`). **Never hardcode a `.unwrap_or(2)` or `.clamp(1, 4)` cap in Rust code** when `TOKIO_WORKER_THREADS` is unset—preserve `#[tokio::main]` / `available_parallelism()` native defaults so multi-core hosts aren't throttled to 2 threads accidentally:
 
 ```rust
 use std::env;
 
-fn build_optimized_runtime() -> tokio::runtime::Runtime {
-    // Read from K8s downward API env (e.g., CONTAINER_CPU_LIMIT=2) or fallback
-    let worker_threads = env::var("TOKIO_WORKER_THREADS")
+fn build_optimized_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder.enable_all();
+
+    // Only override worker threads when explicitly configured via container/K8s env
+    if let Some(threads) = env::var("TOKIO_WORKER_THREADS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or_else(|| {
-            // Alternatively clamp available_parallelism to realistic container quota
-            std::thread::available_parallelism()
-                .map(|p| p.get().clamp(1, 4)) // Never spawn unbounded threads on host
-                .unwrap_or(2)
-        });
+        .filter(|&n| n > 0)
+    {
+        builder.worker_threads(threads);
+    }
 
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(worker_threads)
-        .max_blocking_threads(16) // Prevent unbounded blocking pool
-        .enable_all()
-        .build()
-        .expect("Failed to initialize Tokio runtime")
+    builder.build()
 }
 
-fn main() {
-    let rt = build_optimized_runtime();
-    rt.block_on(async_main());
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let rt = build_optimized_runtime()?;
+    rt.block_on(async_main())
 }
 
-async fn async_main() {
+async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
     // Application logic here
+    Ok(())
 }
 ```
 
@@ -76,7 +73,7 @@ When a container exceeds `resources.limits.memory`, the Linux kernel cgroups OOM
 
 ### Best Practice: Guaranteed QoS & Threshold Trimming
 1. **Match Requests and Limits (Guaranteed QoS)**: In memory-critical services, set `requests.memory == limits.memory`. This prevents the K8s node from overcommitting memory and evicting your pod when other noisy neighbor pods spike.
-2. **Internal High-Watermark Trim**: If running with `glibc`, trigger `libc::malloc_trim(0)` when memory reaches 80% of container limits. If running with `tikv-jemallocator`, ensure `dirty_decay_ms:1000,muzzy_decay_ms:1000` is active.
+2. **Internal High-Watermark Trim (Opt-In + `spawn_blocking` Only)**: If running with `glibc` under tight memory caps, gate `libc::malloc_trim(0)` behind an opt-in flag (`MALLOC_TRIM=true`) and offload it to `tokio::task::spawn_blocking` (never per-request). If running with `tikv-jemallocator`, configure `dirty_decay_ms:1000,muzzy_decay_ms:1000`.
 
 ```yaml
 resources:
@@ -115,16 +112,22 @@ use tokio::signal::unix::{signal, SignalKind};
 
 pub async fn shutdown_signal() {
     let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("Failed to listen for Ctrl+C");
+        if let Err(err) = tokio::signal::ctrl_c().await {
+            tracing::warn!("Failed to listen for Ctrl+C: {err}");
+        }
     };
 
     #[cfg(unix)]
     let terminate = async {
-        let mut sigterm = signal(SignalKind::terminate())
-            .expect("Failed to listen for SIGTERM");
-        sigterm.recv().await;
+        match signal(SignalKind::terminate()) {
+            Ok(mut sigterm) => {
+                sigterm.recv().await;
+            }
+            Err(err) => {
+                tracing::warn!("Failed to listen for SIGTERM: {err}");
+                std::future::pending::<()>().await;
+            }
+        }
     };
 
     #[cfg(not(unix))]
@@ -205,3 +208,12 @@ securityContext:
 - [ ] Liveness probe isolated from database/cache dependencies.
 - [ ] Readiness probe fails gracefully (`503 Service Unavailable`) without triggering pod restarts.
 - [ ] Binary runs as non-root with `readOnlyRootFilesystem: true`.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **K8s `TOKIO_WORKER_THREADS` Matching CPU Limit** | Prevents 64/128-thread explosion inside fractional-CPU CFS pods | Hard-caps concurrency if pod CPU limits are raised without updating env; **never** hardcode fallback `.unwrap_or(2)` in Rust code | Set in K8s YAML only when pod has strict CPU limits; leave unset on bare-metal/dedicated VMs |
+| **Guaranteed QoS + `preStop: sleep 3` + Isolated Probes** | Prevents noisy-neighbor OOM eviction, 502 deploy races, and DB-outage crash loops | Guaranteed QoS reserves full memory upfront; `sleep 3` adds 3s per rolling pod stop | Standard best practice for production K8s HTTP services; skip for standalone Docker/CLI tools |

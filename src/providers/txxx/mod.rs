@@ -46,6 +46,55 @@ fn get_related_api_url(video_id: &str, page: u32, count: u32) -> Result<String, 
     ))
 }
 
+pub async fn fetch_get(
+    state: &AppState,
+    id: &str,
+) -> Result<crate::model::VideoResponse, AppError> {
+    let api_url = get_api_url(id)?;
+    let cache_key = format!("v2:video:{api_url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &api_url, parse::parse_txxx_get)
+        .await
+}
+
+pub async fn fetch_search(
+    state: &AppState,
+    key: &str,
+    page: u32,
+) -> Result<serde_json::Value, AppError> {
+    let encoded_key = encode_query(key);
+    let api_url = format!(
+        "https://txxx.com/api/videos2.php?params=259200/str/relevance/60/search..{page}.all..&s={encoded_key}"
+    );
+    let cache_key = format!("v2:txxx_search:{api_url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &api_url, |b| parse::parse_txxx_search(b, page))
+        .await
+}
+
+pub async fn fetch_related(
+    state: &AppState,
+    id: &str,
+    page: u32,
+) -> Result<serde_json::Value, AppError> {
+    let api_url = get_related_api_url(id, page, 50)?;
+    let cache_key = format!("v2:txxx_related:{api_url}");
+    state
+        .fetch
+        .fetch_parsed(&cache_key, &api_url, |b| {
+            parse::parse_txxx_related(b, id, page)
+        })
+        .await
+}
+
+pub async fn fetch_random(state: &AppState) -> Result<serde_json::Value, AppError> {
+    let api_url = "https://txxx.com/api/json/videos2/14400/str/most-popular/60/..1.all..day.json";
+    let body = state.fetch.fetch_body(api_url).await?;
+    parse::parse_txxx_random(&body, api_url)
+}
+
 pub async fn get_handler(
     State(state): State<AppState>,
     SafeQuery(query): SafeQuery<IdQuery>,
@@ -53,10 +102,7 @@ pub async fn get_handler(
     if query.id.is_empty() {
         return Err(AppError::Validation("Parameter id is required".to_string()));
     }
-    let api_url = get_api_url(&query.id)?;
-    let body = state.fetch.fetch_body(&api_url).await?;
-    let res = parse::parse_txxx_get(&body)?;
-    Ok(Json(res))
+    Ok(Json(fetch_get(&state, &query.id).await?))
 }
 
 pub async fn search_handler(
@@ -69,15 +115,7 @@ pub async fn search_handler(
         ));
     }
     let page: u32 = query.page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-    let encoded_key = encode_query(&query.key);
-
-    let api_url = format!(
-        "https://txxx.com/api/videos2.php?params=259200/str/relevance/60/search..{page}.all..&s={encoded_key}"
-    );
-
-    let body = state.fetch.fetch_body(&api_url).await?;
-    let res = parse::parse_txxx_search(&body, page)?;
-    Ok(Json(res))
+    Ok(Json(fetch_search(&state, &query.key, page).await?))
 }
 
 pub async fn related_handler(
@@ -88,20 +126,13 @@ pub async fn related_handler(
         return Err(AppError::Validation("Parameter id is required".to_string()));
     }
     let page: u32 = query.page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-    let api_url = get_related_api_url(&query.id, page, 50)?;
-
-    let body = state.fetch.fetch_body(&api_url).await?;
-    let res = parse::parse_txxx_related(&body, &query.id, page)?;
-    Ok(Json(res))
+    Ok(Json(fetch_related(&state, &query.id, page).await?))
 }
 
 pub async fn random_handler(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let api_url = "https://txxx.com/api/json/videos2/14400/str/most-popular/60/..1.all..day.json";
-    let body = state.fetch.fetch_body(api_url).await?;
-    let res = parse::parse_txxx_random(&body, api_url)?;
-    Ok(Json(res))
+    Ok(Json(fetch_random(&state).await?))
 }
 
 pub fn routes() -> Router<AppState> {

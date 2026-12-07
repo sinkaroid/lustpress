@@ -6,9 +6,14 @@ This reference guide demonstrates the exact patterns used to achieve sub-50MB RS
 
 ---
 
-## 1. Pattern A: Pre-Parse HTML Slicing
+## 1. Pattern A: Zero-DOM Extraction First, Then Guarded Pre-Parse HTML Slicing
 
-Never pass a full 5MB–10MB HTML page to `Html::parse_document` when target data is only in the first 20% of the page. Slicing the raw text string *before* parsing prevents the parser from generating thousands of unnecessary DOM nodes.
+Before parsing HTML into a DOM tree, check whether the required data already exists in embedded JSON/script blocks (`__NEXT_DATA__`, `gdata`, `g_th`, `self.__next_f.push`). Direct string/byte slicing + `serde_json::from_slice` skips `html5ever` completely and yields the largest CPU and RSS win.
+
+When DOM parsing is required, never pass a full multi-megabyte HTML page to `Html::parse_document` if heavy trailing bloat follows the main content. However, you **MUST** avoid two common pruning regressions:
+1. **Fragile Substring Matches**: Loose markers like `.find("id=\"related\"")` or `.find("class=\"pagination\"")` can match inside `<head>`, inline JS, comments, or fail on single-quoted attributes (`class='pagination'`). Anchor strictly to verified container/footer signatures from live markup.
+2. **Unguarded Double-Parse Fallback**: Always guard full-document fallback with `pruned.len() < html_str.len()`. Without that check, 404 pages, empty search results, and pages lacking markers will parse the entire HTML **twice**.
+3. **Redundant `/random` HTTP Round-Trips**: Never call `scrape_get` after already fetching `/random` HTML if the full gallery markup is already in hand—share a `parse_gallery_document` / `build_gallery_response` helper instead.
 
 ### Detail View vs Search / Related Pruning Strategies
 
@@ -21,12 +26,24 @@ static SEL_SEARCH_WRAP: LazyLock<Selector> =
 static SEL_SEARCH_TITLE: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("a[title]").unwrap());
 
+fn extract_titles(doc: &Html) -> Vec<String> {
+    let mut titles = Vec::new();
+    for el in doc.select(&SEL_SEARCH_WRAP) {
+        if let Some(title_el) = el.select(&SEL_SEARCH_TITLE).next()
+            && let Some(title) = title_el.value().attr("title")
+        {
+            titles.push(title.to_string());
+        }
+    }
+    titles
+}
+
 pub fn parse_search_optimized(body: &[u8], url: &str) -> Result<Vec<String>, String> {
     let html_str = String::from_utf8_lossy(body);
     let is_related = url.contains("view_video.php");
 
     // CRITICAL PRUNING BOUNDARIES:
-    // For search listings: prune at pagination or footer.
+    // For search listings: prune at verified pagination or footer wrapper.
     // For related videos: do not prune at pagination if comment pagination precedes the related video block.
     let end_pos = if is_related {
         html_str
@@ -37,24 +54,25 @@ pub fn parse_search_optimized(body: &[u8], url: &str) -> Result<Vec<String>, Str
         html_str
             .find("class=\"page_numbers\"")
             .or_else(|| html_str.find("class=\"pagination\""))
+            .or_else(|| html_str.find("class='pagination'"))
             .or_else(|| html_str.find("<footer"))
             .or_else(|| html_str.find("class=\"footer-wrap\""))
             .unwrap_or(html_str.len())
     };
 
-    // Parse ONLY the sliced substring:
-    let document = Html::parse_document(&html_str[..end_pos]);
+    // Fast path: parse ONLY the sliced substring
+    let pruned = &html_str[..end_pos];
+    let mut titles = {
+        let document = Html::parse_document(pruned);
+        extract_titles(&document)
+    }; // `document` drops immediately here, freeing all DOM tree nodes from RAM.
 
-    let mut titles = Vec::new();
-    for el in document.select(&SEL_SEARCH_WRAP) {
-        if let Some(title_el) = el.select(&SEL_SEARCH_TITLE).next() {
-            if let Some(title) = title_el.value().attr("title") {
-                titles.push(title.to_string());
-            }
-        }
+    // Adaptive fallback ONLY when slicing actually truncated the document
+    if titles.is_empty() && pruned.len() < html_str.len() {
+        let full_doc = Html::parse_document(&html_str);
+        titles = extract_titles(&full_doc);
     }
 
-    // `document` drops immediately here, freeing all DOM tree nodes from RAM.
     Ok(titles)
 }
 ```
@@ -179,3 +197,12 @@ mod tests {
     }
 }
 ```
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Zero-DOM Slice Extraction (`__NEXT_DATA__`, `g_th`, `gdata`)** | Skips `html5ever` completely—largest CPU and RAM win | Breaks if upstream changes JS variable/script serialization format | Always check & prefer first when structured JSON/script exists; pair with DOM fallback if needed |
+| **Guarded Pre-Parse HTML Slicing (`&html[..end_pos]`)** | Cuts 70%–90% of DOM AST allocations when trailing bloat is large | Loose markers match `<head>`/JS early; **unguarded fallback double-parses 404s & empty searches** | Use when heavy trailing bloat exists; **always** guard fallback with `pruned.len() < html.len()` and never call `scrape_get` twice on `/random` |

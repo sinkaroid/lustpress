@@ -92,3 +92,12 @@ llvm-bolt target/release/my-backend \
 - [ ] Replaced internal integer `HashMap` instances with `FxHashMap` or `AHashMap`.
 - [ ] Preserved default `SipHash` on maps directly exposed to unbounded external user keys.
 - [ ] Profile workloads match realistic traffic shapes rather than artificial micro-benchmarks.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **PGO + LLVM BOLT** | 10%–20% real CPU/I-cache speedup from real branch layout | Significantly slows CI build pipelines (2-stage build + representative load replay) | Use for mature CPU-bound production binaries; skip for rapid dev cycles or I/O-bound scrapers |
+| **`FxHashMap` / `AHashMap`** | Much faster hashing for trusted integer/internal keys | **`FxHash` is NOT HashDoS-resistant** against attacker-controlled keys | Use `FxHashMap` only for trusted internal keys; keep `SipHash` (or `AHashMap`) for external user input |

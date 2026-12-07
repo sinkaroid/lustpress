@@ -1,8 +1,8 @@
 # Linux Memory Allocator Tuning & Low-Level Libc ABI Hardening
-1. How to tame glibc memory fragmentation (`MALLOC_ARENA_MAX=2` and `malloc_trim`).
-2. Optional runtime environment tuning (`MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`, `MALLOC_TOP_PAD_`, `TOKIO_WORKER_THREADS`) & detailed trade-offs.
+1. Why native glibc and Tokio defaults must be preserved out-of-the-box (opt-in deploy-time tuning only).
+2. Opt-in runtime environment tuning (`MALLOC_ARENA_MAX`, `MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`, `MALLOC_TOP_PAD_`, `TOKIO_WORKER_THREADS`, `MALLOC_TRIM`) & throughput vs RSS trade-offs.
 3. How to avoid the **`libc.so` / GLIBC version mismatch** disaster in Docker multi-stage builds.
-4. Why `malloc_trim` fails on Alpine (musl vs glibc target environments).
+4. Why `malloc_trim` fails on Alpine (musl vs glibc target environments) and why per-request/reactor-thread `malloc_trim` causes regressions.
 
 ---
 
@@ -23,13 +23,34 @@ When a Rust binary links to C libraries (such as `libc`, `libssl`, `libcrypto`),
 
 ---
 
-## 2. Hardened Production Dockerfile (Bulletproof Glibc ABI)
+## 2. Multi-Dimensional Decision Gate: Assess Context & Ask First!
 
-To guarantee 100% binary-ABI compatibility and zero `libc.so` errors:
+Before recommending or setting any allocator/Tokio environment variables, evaluate **all relevant dimensions** with the user (do not rely on a single "busy vs idle" rule):
+
+1. **Repository Scope & Blast Radius (Public OSS vs Private Internal)**:
+   - For **public OSS repos, published Docker images (`ghcr.io`), or crates (`crates.io`)**: **NEVER** hardcode `MALLOC_ARENA_MAX=2`, `MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`, `MALLOC_TOP_PAD_`, `TOKIO_WORKER_THREADS=2`, or default `malloc_trim` into `Dockerfile` or `main.rs`. Downstream users run on unpredictable hardware; public artifacts must preserve safe native defaults and expose tuning strictly as documented opt-in (`docker run -e`).
+2. **Hardware, Cgroup & Co-Tenancy**:
+   - Dedicated 8 vCPU / 16 GB server (even if low traffic) → keep native Tokio & glibc defaults; clamping `TOKIO_WORKER_THREADS=2` or forcing `mmap` syscalls wastes hardware capacity.
+   - Tight container/VPS (e.g. `1–2 vCPU`, `256–512 MB` RAM, or sharing host RAM with Redis/Postgres) → inspect whether CFS CPU quota or memory ceiling warrants opt-in tuning.
+3. **SLA Priority & Traffic Shape**:
+   - Latency-sensitive / high-QPS (`p99` priority) → avoid low `MALLOC_MMAP_THRESHOLD_` (`mmap`/`munmap` + TLB churn) and avoid per-request `malloc_trim`; consider `tikv-jemallocator` if RSS fragments.
+   - Private / low-QPS / tight-RSS container → opt-in deploy-time `MALLOC_ARENA_MAX=2`, `MALLOC_MMAP_THRESHOLD_=131072`, `MALLOC_TRIM_THRESHOLD_=131072`, `MALLOC_TOP_PAD_=65536` (and optionally `TOKIO_WORKER_THREADS` matching vCPU + `MALLOC_TRIM=true` via `spawn_blocking`).
+
+| Scenario | Recommended Action | Why |
+| :--- | :--- | :--- |
+| **Public OSS / Published Image / Multi-Core Server / Latency-First** | Keep `TOKIO_WORKER_THREADS`, `MALLOC_*`, and `MALLOC_TRIM` **unset** by default. Document as opt-in only. | Protects downstream users from silent throughput/latency regressions; avoids arena lock contention and kernel syscall overhead. |
+| **Private / Tight-RSS Container (`≤512 MB` or shared host) + Low/Moderate QPS** | Suggest opt-in deploy-time env (`docker run -e` / K8s):<br>`MALLOC_ARENA_MAX=2`<br>`MALLOC_MMAP_THRESHOLD_=131072`<br>`MALLOC_TRIM_THRESHOLD_=131072`<br>`MALLOC_TOP_PAD_=65536`<br>*(Optional: `TOKIO_WORKER_THREADS` = vCPU, `MALLOC_TRIM=true` via `spawn_blocking`)* | Immediate `munmap` and bounded arenas prevent OOMKilled on small RAM budgets while low QPS keeps syscall overhead negligible. |
+| **High-Concurrency Service with Confirmed Glibc Arena Bloat** | Evaluate `tikv-jemallocator` (`dirty_decay_ms:1000,background_thread:true`) rather than throttling glibc with `MALLOC_MMAP_THRESHOLD_`. | Reclaims memory asynchronously without forcing `mmap` syscalls on every >128KB allocation. |
+
+---
+
+## 3. Hardened Production Dockerfile (Bulletproof Glibc ABI)
+
+To guarantee 100% binary-ABI compatibility and zero `libc.so` errors without imposing throughput regressions by default:
 - Pin the **exact same Debian codename** for both Builder and Runtime (e.g. `bookworm` and `bookworm-slim`).
 - Install `ca-certificates` and `libssl3` in the runtime layer.
-- Set `MALLOC_ARENA_MAX=2` directly in the runtime layer as the baseline memory guard.
-- Optionally add fine-grained runtime environment knobs depending on workload memory constraints.
+- Keep `Dockerfile` free of hardcoded `TOKIO_WORKER_THREADS` and `MALLOC_*` overrides so Tokio (`available_parallelism()`) and glibc keep native throughput defaults when deployed normally.
+- Pass memory-containment variables at deploy time (`docker run -e ...` or K8s manifest) only when running under strict RSS budgets.
 
 ```dockerfile
 # ========================================================
@@ -63,24 +84,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY --from=builder /usr/src/app/target/release/app_binary /app/app_binary
 
-# BASELINE MEMORY & RUNTIME GUARD:
-# 1. Caps glibc multi-thread memory arenas (stops multi-thread RSS fragmentation)
-ENV MALLOC_ARENA_MAX=2
+# Keep native runtime/allocator defaults in Dockerfile; tune via `docker run -e` when needed:
 ENV PORT=3000
 
 # --------------------------------------------------------
-# OPTIONAL SITUATIONAL KNOBS (NON-MANDATORY)
-# Uncomment only after evaluating the trade-offs in Section 3:
+# OPTIONAL DEPLOY-TIME TUNING (Pass via `docker run -e` ONLY for private/low-traffic/tight-RSS workloads!)
+# Do NOT enable on heavy-traffic public APIs unless profiling confirms RSS bloat.
 # --------------------------------------------------------
-# Clamp Tokio runtime to match container CPU quotas:
-# ENV TOKIO_WORKER_THREADS=2
-#
-# Bypass arena for buffers >= 128KB (immediate munmap back to kernel OS):
-# ENV MALLOC_MMAP_THRESHOLD_=131072
-#
-# Eagerly auto-trim free memory from the top of the heap:
-# ENV MALLOC_TRIM_THRESHOLD_=65536
-# ENV MALLOC_TOP_PAD_=65536
+# -e MALLOC_ARENA_MAX=2
+# -e MALLOC_MMAP_THRESHOLD_=131072
+# -e MALLOC_TRIM_THRESHOLD_=131072
+# -e MALLOC_TOP_PAD_=65536
+# -e TOKIO_WORKER_THREADS=2
+# -e MALLOC_TRIM=true               (Opt-in background spawn_blocking malloc_trim(0))
 
 EXPOSE 3000
 
@@ -90,9 +106,9 @@ CMD ["/app/app_binary"]
 
 ---
 
-## 3. Deep Dive: Optional Runtime Environment Knobs (Non-Mandatory)
+## 4. Deep Dive: Opt-In Deploy-Time Environment Knobs (Conditional by Traffic)
 
-While `MALLOC_ARENA_MAX=2` is the recommended universal baseline for multi-threaded glibc services, the following environment variables provide granular control over memory vs CPU behavior. **They are strictly non-mandatory**—applying them blindly without understanding their trade-offs can introduce unnecessary syscall overhead or constrain throughput.
+Hardcoding `TOKIO_WORKER_THREADS=2` or aggressive `MALLOC_*` variables in `Dockerfile` or `main.rs` degrades multi-core throughput, causes allocator lock contention, and forces repeated `mmap`/`munmap` syscalls and page faults on HTML/JSON buffers. **Keep all of these unset by default** so native Tokio (`available_parallelism()`) and glibc behavior apply on busy APIs, and **only suggest them** when the user confirms a private, low-traffic, or strict-RSS deployment.
 
 ### 1. `TOKIO_WORKER_THREADS`
 - **What it does**: Manually defines the number of worker threads in Tokio's multi-threaded work-stealing scheduler (`tokio::runtime::Runtime`).
@@ -111,7 +127,7 @@ While `MALLOC_ARENA_MAX=2` is the recommended universal baseline for multi-threa
 - **Trade-offs**:
   - **Pros (RSS Containment)**: Any temporary buffer $\ge$ the threshold (e.g. `131072` / 128KB or `65536` / 64KB) is guaranteed to be returned to the OS kernel immediately upon deallocation. This stops the notorious "sawtooth" memory creep in microservices handling large request payloads.
   - **Cons (Throughput & CPU Syscalls)**: `mmap()` and `munmap()` are kernel syscalls requiring page table manipulation, kernel lock acquisition, and TLB invalidation. If a hot loop frequently allocates and frees buffers around this size threshold (e.g. 50,000 req/sec allocating 150KB buffers), CPU utilization will increase by 5%–15% and tail latency (p99) may degrade.
-  - **Recommendation**: **Non-mandatory**. Apply only when running within tight RSS budgets (<100MB) or when diagnosing services that retain memory after handling sporadic large payloads. For pure high-frequency, micro-allocation throughput services, keep the glibc default.
+  - **Recommendation**: **Opt-In for Low-Traffic / Tight-RSS Only**. Suggest `131072` (or `65536`) when the user confirms a private/low-consume workload with tight RAM limits. For high-traffic, latency-sensitive services, **do not set this**—keep the glibc default.
 
 ---
 
@@ -122,7 +138,7 @@ While `MALLOC_ARENA_MAX=2` is the recommended universal baseline for multi-threa
 - **Trade-offs**:
   - **Pros (Automated Trimming)**: Eagerly releases free memory from the heap top back to the operating system without having to implement periodic application-level `libc::malloc_trim(0)` loops in Rust code.
   - **Cons (Syscall Churn)**: Frequent expansion and contraction of the heap top triggers repeated `brk`/`sbrk` syscalls, introducing mild CPU overhead under fluctuating workloads.
-  - **Recommendation**: **Non-mandatory**. Useful in batch or fluctuating microservices where RSS must contract quickly after load spikes. Recommended values if enabled: `MALLOC_TRIM_THRESHOLD_=65536` and `MALLOC_TOP_PAD_=65536`.
+  - **Recommendation**: **Opt-In for Low-Traffic / Tight-RSS Only**. Recommended values when the user opts into low-memory tuning: `MALLOC_TRIM_THRESHOLD_=131072` and `MALLOC_TOP_PAD_=65536`. For busy APIs, keep unset.
 
 ---
 
@@ -130,15 +146,18 @@ While `MALLOC_ARENA_MAX=2` is the recommended universal baseline for multi-threa
 
 | Environment Variable | Glibc / Tokio Default | Tuned Value | Primary Benefit (RSS / Stability) | Trade-Off / Risk (Throughput / CPU) | When to Use |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `MALLOC_ARENA_MAX` | `8 × CPU_CORES` | `2` | Eliminates multi-thread arena memory multiplication. | Minimal; slight allocation lock contention under >32 concurrent OS threads. | **Universal Baseline** (Recommended for all containerized Rust services). |
+| `MALLOC_ARENA_MAX` | `8 × CPU_CORES` | `2` | Eliminates multi-thread arena memory multiplication. | Lock contention across threads during concurrent small allocations (`html5ever`/`serde_json`). | **Opt-In** via `docker run -e` for RSS-constrained multi-threaded services. |
 | `TOKIO_WORKER_THREADS` | `available_parallelism()` | `2`–`4` | Prevents thread explosion inside CFS-limited containers. | Hard-caps Tokio parallelism if container CPU quota is increased. | Containers with CPU limits (`requests.cpu` / `limits.cpu`). |
 | `MALLOC_MMAP_THRESHOLD_` | Dynamic (up to 32MB) | `131072` (128KB) | Immediate kernel page release (`munmap`) for large buffers. | Kernel syscall overhead (`mmap`/`munmap`) & TLB shootdowns under high allocation churn. | Strict RSS ceilings (<100MB) or memory-leaking payload endpoints. |
-| `MALLOC_TRIM_THRESHOLD_` | Dynamic / 128KB | `65536` (64KB) | Auto-trims top of heap without manual `malloc_trim(0)`. | More frequent `sbrk` kernel calls during rapid allocation bursts. | Fluctuating load or batch services needing fast memory reclamation. |
+| `MALLOC_TRIM_THRESHOLD_` | Dynamic / 128KB | `131072` (128KB) | Auto-trims top of heap without manual `malloc_trim(0)`. | More frequent `sbrk` kernel calls during rapid allocation bursts. | Private / low-traffic services needing fast memory reclamation. |
 | `MALLOC_TOP_PAD_` | 0 or 128KB | `65536` (64KB) | Tighter heap expansion padding. | Slightly more frequent heap expansion calls. | Paired with `MALLOC_TRIM_THRESHOLD_`. |
 
 ---
 
-## 4. Safe Rust Code Guard for `malloc_trim`
+## 5. Safe Opt-In & Offloaded Rust Code for `malloc_trim`
+
+> [!CAUTION]
+> **Never call `libc::malloc_trim(0)` synchronously on Tokio async worker threads or in per-request HTTP middleware!** Calling `malloc_trim(0)` acquires arena locks across the heap and forces kernel `madvise` page decommitment + re-faults on subsequent requests, severely degrading p99 latency under traffic. Always gate it behind an opt-in config flag (`MALLOC_TRIM=true`, default `false`) and execute it inside `tokio::task::spawn_blocking`.
 
 Because `malloc_trim` is GNU glibc specific, protect it in your Rust source code so that it only compiles when targeting GNU Linux. This ensures your code doesn't break if someone builds on macOS, Windows, or an Alpine musl target:
 
@@ -148,10 +167,11 @@ Because `malloc_trim` is GNU glibc specific, protect it in your Rust source code
 libc = "0.2"
 ```
 
-### `src/util.rs`
+### `src/util.rs` & Background Task
 ```rust
 /// Release unused glibc allocator heap pages back to the Linux kernel.
 /// Guarded with `target_env = "gnu"` so it compiles safely and won't panic on musl/macOS/Windows.
+/// IMPORTANT: Only invoke inside `tokio::task::spawn_blocking` when opt-in `MALLOC_TRIM=true` is enabled.
 #[inline]
 pub fn trim_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -159,11 +179,16 @@ pub fn trim_memory() {
         libc::malloc_trim(0);
     }
 }
+
+// Inside background telemetry loop (ONLY when config.malloc_trim == true):
+// if malloc_trim_enabled {
+//     let _ = tokio::task::spawn_blocking(crate::util::trim_memory).await;
+// }
 ```
 
 ---
 
-## 5. Why Glibc (`x86_64-unknown-linux-gnu`) is the Primary Backend Target
+## 6. Why Glibc (`x86_64-unknown-linux-gnu`) is the Primary Backend Target
 
 Both production reference projects strictly target **`x86_64-unknown-linux-gnu`** (Debian Bookworm) rather than Alpine/musl:
 
@@ -174,9 +199,9 @@ Both production reference projects strictly target **`x86_64-unknown-linux-gnu`*
 
 2. **The Glibc Arena Tradeoff (And How It's Solved)**:
    - Glibc provides raw multi-threaded throughput, but introduces aggressive arena creation (`8 * CPU_CORES`), causing RSS phantom bloat.
-   - This skill applies the two-part containment recipe:
-     - `ENV MALLOC_ARENA_MAX=2` to limit arena fragmentation.
-     - `libc::malloc_trim(0)` to actively return idle pages to the Linux kernel.
+   - Opt-in deployment containment recipe (only when strict RSS caps demand it):
+     - `-e MALLOC_ARENA_MAX=2` via `docker run` / K8s env to limit arena fragmentation.
+     - Opt-in `MALLOC_TRIM=true` calling `libc::malloc_trim(0)` offloaded via `tokio::task::spawn_blocking`.
 
 3. **Strict Docker Base Image Pairing (Preventing `libc.so` Crashes)**:
    - Dynamic linking requires that the runner image glibc version is identical to the builder image.

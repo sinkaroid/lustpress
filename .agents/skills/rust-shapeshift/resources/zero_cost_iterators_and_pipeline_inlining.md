@@ -119,3 +119,11 @@ pub fn ingest_records(target: &mut Vec<u32>, source: impl IntoIterator<Item = u3
 2. In hot worker loops, use `buffer.drain(..)` or `buffer.clear()` to reuse pre-allocated capacity.
 3. Return `impl Iterator<Item = T>` instead of `Box<dyn Iterator<Item = T>>`.
 4. Prefer iterators over manual indexing (`for i in 0..slice.len()`) to automatically eliminate bounds checks (`BCE`).
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Lazy `impl Iterator` + `.drain()`** | Eliminates intermediate `Vec` allocations and unlocks loop fusion | Deeply chained iterators can slightly slow debug compiles or obscure complex control flow | Default to lazy iterators over `.collect()` intermediates; materialize only when shared or indexed |

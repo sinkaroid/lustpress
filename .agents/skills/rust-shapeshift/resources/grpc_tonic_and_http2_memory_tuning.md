@@ -115,3 +115,12 @@ pub async fn create_optimized_channel(dst: &'static str) -> Result<Channel, toni
 - [ ] Bounded streaming MPSC channels to low numbers (e.g. 16–64) for backpressure propagation.
 - [ ] Protobuf messages use `bytes::Bytes` rather than `Vec<u8>` for binary data payloads.
 - [ ] Tonic client channels are created as shared singletons inside `Arc<AppState>`.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Bounded HTTP/2 Flow-Control Windows (64KB/512KB)** | Prevents multi-GB per-connection buffer bloat across many streams | Caps max single-stream throughput over high-BDP (high-latency, high-bandwidth) WAN links | Use on multi-tenant / tight-RAM gRPC servers; increase windows for high-BDP single-stream bulk transfers |
+| **`bytes::Bytes` Zero-Copy Protobuf Payloads** | Eliminates `Vec<u8>` buffer copies across streaming channels | Refcounted slice keeps backing allocation alive until last `Bytes` drops | Use for large binary payloads; skip if payloads are tiny (<64B) |

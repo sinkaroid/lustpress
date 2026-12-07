@@ -149,3 +149,11 @@ pub async fn serve_mmap_asset(
 2. **Writable Memory Maps (`MmapMut`)**:
    - For Write-Ahead Logs (WAL) or shared ring buffers, use `MmapMut::map_mut(&file)`.
    - Call `mmap.flush_async()?` or `mmap.flush()?` to persist dirty pages deterministically without blocking the Tokio reactor loop.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`memmap2` + `madvise` Zero-Copy Paging** | Delegates caching to kernel page cache with near-zero heap RSS | Requires `unsafe` (`SIGBUS` risk if another process truncates the file while mapped!); network filesystems (`NFS`) stall | Use for immutable/controlled local static indexes/assets; **skip** on untrusted/concurrently truncated files or slow network mounts |

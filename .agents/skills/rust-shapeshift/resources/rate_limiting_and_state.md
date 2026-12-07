@@ -138,3 +138,11 @@ pub async fn apply_progressive_delay(counter: &Counter) {
     }
 }
 ```
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Bounded `DashMap` + 30s Sweeper** | Hard memory ceiling (`BUCKET_MAX_SIZE`) + zero Redis latency | Single-node state (not shared across multiple replicas); trusting unverified `X-Forwarded-For` allows IP spoofing | Use for single-instance protection with explicit trusted-proxy flag; use Redis for multi-replica global limits |

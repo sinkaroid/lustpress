@@ -156,3 +156,12 @@ impl TelemetryCounters {
 3. Are read-heavy configurations ($>95\%$ reads) decoupled using `ArcSwap`?
 4. Are concurrent metrics using `Atomic*` with `Ordering::Relaxed`?
 5. Has Clippy verified that no synchronous mutex guard crosses an `.await` boundary?
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`parking_lot` / `ArcSwap` / `Atomic*`** | 1-byte locks and wait-free reads crush lock contention on read-heavy state | Sync locks (`parking_lot`/`std`) held across `.await` still freeze Tokio worker threads | Use `ArcSwap` for rare-write config, `parking_lot` for short sync critical sections; never hold across `.await` |
+| **Actor Channels (`mpsc`) vs `tokio::sync::Mutex`** | Eliminates shared lock contention and guarantees cancellation-safe ownership | Channel hop adds slight latency & heap/bounded queue overhead vs uncontended atomics | Use `mpsc` actors for stateful I/O resources; skip for simple counters (use `AtomicU64`) |

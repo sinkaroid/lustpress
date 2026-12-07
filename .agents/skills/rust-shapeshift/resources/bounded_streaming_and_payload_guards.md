@@ -145,3 +145,12 @@ pub async fn proxy_asset_handler(
 2. Are all third-party HTTP streams guarded with a byte accumulator ceiling?
 3. Does proxying use `Body::from_stream` rather than buffering in a `Vec<u8>`?
 4. Are oversized responses aborted immediately at the TCP stream level without downloading remainder bytes?
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Chunked `take()` / Byte-Ceiling Guards** | Neutralizes memory bombs and truncates oversized upstream payloads early | Rejects/cuts legitimate payloads if `MAX_BYTES` is set too conservatively | Always enforce on untrusted inbound bodies and upstream fetches; calibrate `MAX_BYTES` to real max document size |
+| **Zero-Copy `Body::from_stream` Proxying** | Constant O(1) memory per proxied media stream regardless of file size | Cannot inspect or rewrite full response body mid-flight | Use for image/video/file proxies (e.g. CDN relays); skip only when full-body transformation is mandatory |

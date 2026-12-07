@@ -183,10 +183,29 @@ pub fn configure_graphql_routes(schema: AppSchema) -> Router {
 
 ---
 
-## 5. GraphQL Security & Memory Checklist
+## 5. REST ↔ GraphQL Parity & Protocol Support
+
+When exposing both REST and GraphQL over the same domain services, enforce strict parity so GraphQL resolvers never drift into broken URLs or missing fields:
+1. **Shared Service Helpers & Validation**: GraphQL resolvers and REST handlers MUST call the exact same URL builders, ID validators (`is_valid_id`), and `fetch_*` service functions—never re-implement upstream URL construction or skip validation inside GraphQL resolvers.
+2. **Exact Schema Parity**: Keep GraphQL output structs (`#[derive(SimpleObject, Deserialize)]`) strictly aligned with the fields serialized by REST parity structs; test deserialization from real scraper outputs in `#[cfg(test)]`.
+3. **Full HTTP Transport Support**: Support `GET /graphql?query=...` (executing queries when `?query=` is provided and serving GraphiQL HTML only when empty) and `POST /graphql` for both `application/json` and `application/graphql`.
+
+---
+
+## 6. GraphQL Security & Memory Checklist
 
 1. Is `limit_depth` configured (recommended: 5–7 levels maximum)?
 2. Is `limit_complexity` applied to constrain expensive multiply-nested lists?
 3. Is schema introspection disabled in production via `.disable_introspection()`?
 4. Are recursive relational lookups batched via `DataLoader` to eliminate N+1 allocations?
 5. Are all query list limits (`limit: Option<usize>`) clamped to a strict maximum (e.g., `.min(50)`)?
+6. Do REST and GraphQL share identical URL builders, validation helpers, and output field parity?
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`limit_depth` + `limit_complexity` + `DataLoader`** | Blocks nested AST memory bombs and eliminates N+1 upstream calls | Overly tight depth/complexity caps reject legitimate deeply-nested client queries | Always enforce on public GraphQL endpoints; tune limits against real client query shapes |
+| **Shared REST ↔ GraphQL Helpers & `GET /graphql`** | Prevents URL/validation/schema divergence bugs between REST and GraphQL | Requires keeping parity structs synchronized when scrapers evolve | Always share service fetchers, validators (`is_valid_id`), and test GraphQL deserialization against parity structs |

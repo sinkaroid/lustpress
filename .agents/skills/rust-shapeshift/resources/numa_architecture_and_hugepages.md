@@ -167,3 +167,11 @@ pub fn lock_process_memory() -> Result<(), std::io::Error> {
 1. **NUMA Binding with Thread Affinity**: Pair every `core_affinity::set_for_current` call with NUMA-local memory allocation (`MPOL_BIND`). Never allow a worker thread on Socket 1 to allocate buffers on Socket 0.
 2. **Pre-Fault Buffers at Startup**: Always write a single byte to every 2 MB page during the initialization phase (`ptr.write_volatile(0)`) to trigger kernel page allocation upfront, ensuring zero fault overhead during runtime.
 3. **Verify via Linux Procfs**: Inspect `/proc/<pid>/numa_maps` to ensure zero pages are mapped on remote NUMA nodes.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **NUMA `MPOL_BIND` + 2MB/1GB HugePages (`madvise`)** | Eliminates remote memory-bus latency and TLB misses on multi-GB datasets | Requires multi-socket NUMA hardware + kernel/privileged setup; `THP` can actually *bloat* small-object RSS in normal web containers | Use only on dedicated multi-socket bare-metal/high-frequency servers; **skip** on single-socket VMs/containers (where `DISABLE_THP` may even be preferred for small RSS) |

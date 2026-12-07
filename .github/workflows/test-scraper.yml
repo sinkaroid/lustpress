@@ -1,0 +1,79 @@
+name: Test Scraper
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build binary
+        run: cargo build --locked --bin lustpress
+
+      - name: Run server and test all endpoints
+        run: |
+          ./target/debug/lustpress &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          READY=0
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/docs/json > /dev/null; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "FAIL: server did not become ready on port 3000"
+            exit 1
+          fi
+
+          passed=0
+          failed=0
+
+          check_endpoint() {
+            local name="$1"
+            local url="$2"
+            local pattern="$3"
+            local body
+            body=$(curl -sS -m 20 "$url" || true)
+            if printf '%s' "$body" | grep -qF "$pattern"; then
+              echo "PASS: $name"
+              passed=$((passed + 1))
+            else
+              echo "FAIL: $name ($url) -> $body"
+              failed=$((failed + 1))
+            fi
+          }
+
+          check_endpoint "status:/" "http://127.0.0.1:3000/" '"success":true'
+          check_endpoint "status:/metrics" "http://127.0.0.1:3000/metrics" 'http_requests_total'
+          check_endpoint "status:/docs/json" "http://127.0.0.1:3000/docs/json" '"openapi": "3.0.3"'
+
+          for provider in pornhub xnxx redtube xvideos xhamster youporn eporner txxx; do
+            check_endpoint "$provider/search" "http://127.0.0.1:3000/${provider}/search?key=cosplay" '"success":true'
+          done
+
+          echo "Summary: ${passed} passed, 0 skipped, ${failed} failed"
+          [ "$failed" -eq 0 ]

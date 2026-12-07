@@ -132,3 +132,11 @@ pub fn normalize_slug(input: &str) -> Cow<'_, str> {
 3. Are small collections ($\le 4$ items) stored as `SmallVec` instead of `Vec`?
 4. Are constant headers or static error messages typed as `&'static str` or `Cow<'static, str>`?
 5. Has `cargo check` verified that types serialize seamlessly with `serde`?
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **`compact_str` / `SmallVec` / `Box<str>`** | Eliminates heap allocations for short strings (`<=24B`) and small lists | `SmallVec` bloats stack/enum size if inline capacity is too large; adds external crate types to public APIs | Use `CompactString` / `Box<str>` in internal high-volume structs; keep `String` in simple low-churn configs |

@@ -2,7 +2,7 @@
 
 > *"A unit test that passes green against an invented, synthetic DOM fixture proves nothing, validates nothing, and protects no one. It breeds false confidence while leaving production ingestion pipelines vulnerable to silent failures and layout drifts."*
 
-When optimizing data ingestion pipelines, HTML scrapers, and DOM tree parsers for extreme memory efficiency, the primary optimization is pre-parse string slicing (`&html[..end_pos]`), which eliminates 80%–90% of heap AST allocations.
+When optimizing data ingestion pipelines, HTML scrapers, and DOM tree parsers for optimal memory efficiency, the primary optimization is pre-parse string slicing (`&html[..end_pos]`), which eliminates 80%–90% of heap AST allocations.
 
 However, unit testing these boundaries frequently falls victim to the **Disconnected Placeholder Anti-Pattern**: engineers and autonomous AI agents construct trivial, synthetic HTML snippets that bear zero structural resemblance to real production targets.
 
@@ -58,15 +58,14 @@ All unit and integration tests for HTML scrapers, DOM pruners, and streaming tex
 
 ### Fixture Curation Guidelines
 
-1. **Capture Live Topography**:
-   Capture representative production markup directly from the target domain using standard HTTP tooling:
-   ```bash
-   curl -sL -A "Mozilla/5.0 (X11; Linux x86_64)" "https://target-domain.com/item/1024" -o tests/fixtures/item_target.html
-   ```
+1. **Capture Live Topography Without Repo Bloat or Secret Leaks**:
+   Inspect live production markup during test authoring (e.g. via curl or temporary scratch script), then distill it into **compact, trimmed real DOM snippets inline inside `#[cfg(test)]`**—avoid committing bloated raw `.html` files into `tests/fixtures/` unless the user explicitly asks for external offline fixture files.
+   > [!CAUTION]
+   > **Zero Sensitive Data Leak Rule**: Never commit real private API domains, internal hostnames, real proxy IPs/credentials, or `.env` values in tests, fixtures, or documentation. Always sanitize any host/IP in captured snippets with `example.com` or RFC 5737 test IPs (`203.0.113.0/24`).
 2. **Preserve Authentic Structural Hierarchies**:
    - Retain exact tag hierarchies, class names, and attribute namespaces (`data-*`, `rel`, `canonical`).
    - Preserve adjacent bloat structures (recommendation carousels, related items, script tags, trackers) to exercise boundary pruning edge cases.
-   - For repository size efficiency, truncate repetitive repeating item rows (e.g., retain 2–3 cards rather than 50), while strictly preserving container boundaries and footer siblings.
+   - Truncate repetitive repeating item rows (e.g., retain 2–3 cards rather than 50), while strictly preserving container boundaries and footer siblings.
 
 ---
 
@@ -374,5 +373,15 @@ Before completing any task touching HTML parsing, scraping, or string pruning, v
 - [ ] **Real-World Fixture Topography**: Test fixtures mirror the exact class names, tag hierarchies, and data attributes of production targets.
 - [ ] **Dual-Assertion Invariants**: Every pruning test verifies that target data is within the slice AND bloat is cleanly excluded.
 - [ ] **Static Selector Alignment**: Selectors tested in unit suites match the exact `static SEL: LazyLock<Selector>` instances used in runtime code.
-- [ ] **Zero-Downgrade Fallback**: Text slicing fast paths are paired with adaptive full-document fallbacks to guard against upstream layout shifts.
+- [ ] **Zero-Downgrade Fallback**: Text slicing fast paths are paired with adaptive full-document fallbacks guarded by `pruned.len() < raw_html.len()` to prevent double-parsing unmodified HTML.
+- [ ] **No Repo Bloat & Zero Leaks**: Prefer compact trimmed real DOM snippets inline in `#[cfg(test)]` over giant `.html` dumps, and verify zero private domains/IPs/credentials leak into fixtures or tests.
 - [ ] **Architectural Integrity**: Never propose reverting memory optimizations when edge cases appear; implement resilient self-healing tiers.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Compact Inline Real DOM Snippets + Dual Assertions** | Tests real selectors & bloat boundaries with zero repo bloat and zero network flakiness | Must sanitize any private domain/IP/secret and update snippet if upstream layout radically changes | Default standard for parser/pruner unit tests; avoid giant `.html` dumps in git and never use `Card 1` placeholders |
+| **Live-Fetch Integration Tests** | Always exercises current live upstream markup | Fails offline/CI under rate-limits, geo-blocks, or Cloudflare | Run optionally (`#[ignore]` or smoke test) alongside offline inline real-DOM unit tests |

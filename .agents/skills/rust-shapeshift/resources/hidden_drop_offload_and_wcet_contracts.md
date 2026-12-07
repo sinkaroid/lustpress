@@ -253,3 +253,12 @@ impl<const CAP: usize> EventRecorder<CAP> {
 ```
 
 Formatting and serialization to JSON or text logs are performed solely by an asynchronous consumer reading from the consumer end (`rtrb::Consumer`), keeping the hot path entirely allocation-free.
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Offloaded Destructors + Ring-Buffer Logging** | Eliminates `p99.99` tail-latency spikes from massive `HashMap`/`Vec` drops on hot paths | Background cleaner thread lags under sustained drop storms if queue isn't bounded | Use for strict sub-millisecond WCET/tail-latency systems; skip for ordinary CRUD/scraper services |
+| **Bounded CAS Retries** | Guarantees deterministic worst-case loop latency under contention | Needs fallback path when retry bound hits | Use in lock-free hot paths with strict SLA; skip where standard mutex/channel suffices |

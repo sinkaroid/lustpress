@@ -251,3 +251,11 @@ impl Article<Published> {
 3. Are large structs (>2KB) stored via `Box<T>` to keep Tokio `Future` sizes small?
 4. Are struct fields kept private or scoped with `pub(crate)`?
 5. Are domain primitives wrapped in zero-cost Newtypes to enforce validation invariants?
+
+---
+
+## Trade-Offs: Pros, Cons & When to Skip
+
+| Technique / Pattern | Pros | Cons / Regression Risk | When to Use vs Skip |
+| :--- | :--- | :--- | :--- |
+| **Borrowing (`&str`, `Cow<'a, str>`) Over `.clone()`** | Eliminates redundant heap allocations and keeps `Future` sizes compact | Lifetimes propagate into structs/signatures; over-borrowing across `.await` requires `'static` or `Arc`/`Bytes` | Borrow by default in sync/helper functions; use `Arc<str>`/`Bytes` when shared across spawned async tasks |

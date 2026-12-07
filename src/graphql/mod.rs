@@ -1,10 +1,8 @@
 use crate::error::{AppError, ErrorResponse};
 use crate::model::{SearchResponse, VideoResponse};
-use crate::providers::{
-    xhamster::build_xhamster_url, xnxx::build_xnxx_url, xvideos::build_xvideos_url,
-};
+use crate::providers::{eporner, pornhub, redtube, txxx, xhamster, xnxx, xvideos, youporn};
 use crate::state::AppState;
-use crate::util::{encode_query, is_valid_id};
+use crate::util::is_valid_id;
 use async_graphql::{
     BatchRequest, Context, EmptyMutation, EmptySubscription, Object, Request, Schema, Variables,
     http::GraphiQLSource,
@@ -87,9 +85,7 @@ impl PornhubQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = format!("https://www.pornhub.com/view_video.php?viewkey={video_id}");
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::pornhub::parse::parse_pornhub_get(&body)
+        pornhub::fetch_get(state, &video_id).await
     }
 
     async fn search(
@@ -103,23 +99,14 @@ impl PornhubQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let p: u32 = page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-        let encoded = encode_query(&key);
-        let url = if p <= 1 {
-            format!("https://www.pornhub.com/video/search?search={encoded}")
-        } else {
-            format!("https://www.pornhub.com/video/search?search={encoded}&page={p}")
-        };
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::pornhub::parse::parse_pornhub_search(&body, &url)
+        pornhub::fetch_search(state, &key, p).await
     }
 
     async fn random(&self, ctx: &Context<'_>) -> Result<VideoResponse, AppError> {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let url = "https://www.pornhub.com/video/random";
-        let body = state.fetch.fetch_body(url).await?;
-        crate::providers::pornhub::parse::parse_pornhub_get(&body)
+        pornhub::fetch_random(state).await
     }
 
     async fn related(
@@ -131,9 +118,7 @@ impl PornhubQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = format!("https://www.pornhub.com/view_video.php?viewkey={video_id}");
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::pornhub::parse::parse_pornhub_search(&body, &url)
+        pornhub::fetch_related(state, &video_id).await
     }
 }
 
@@ -148,9 +133,7 @@ impl XnxxQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = build_xnxx_url(&video_id);
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xnxx::parse::parse_xnxx_get(&body)
+        xnxx::fetch_get(state, &video_id).await
     }
 
     async fn search(
@@ -164,21 +147,14 @@ impl XnxxQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let p: u32 = page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-        let encoded = encode_query(&key);
-        let url = if p <= 1 {
-            format!("https://www.xnxx.com/search/{encoded}")
-        } else {
-            format!("https://www.xnxx.com/search/{encoded}/{p}")
-        };
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xnxx::parse::parse_xnxx_search(&body, &url)
+        xnxx::fetch_search(state, &key, p).await
     }
 
     async fn random(&self, ctx: &Context<'_>) -> Result<VideoResponse, AppError> {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        crate::providers::xnxx::fetch_random_video(state).await
+        xnxx::fetch_random_video(state).await
     }
 
     async fn related(
@@ -190,9 +166,7 @@ impl XnxxQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = build_xnxx_url(&video_id);
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xnxx::parse::parse_xnxx_related(&body, &url)
+        xnxx::fetch_related(state, &video_id).await
     }
 }
 
@@ -207,12 +181,7 @@ impl RedtubeQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = format!(
-            "https://www.redtube.com/{}",
-            video_id.trim_start_matches('/')
-        );
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::redtube::parse::parse_redtube_get(&body)
+        redtube::fetch_get(state, &video_id).await
     }
 
     async fn search(
@@ -226,31 +195,14 @@ impl RedtubeQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let p: u32 = page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-        let encoded = encode_query(&key);
-        let url = if p <= 1 {
-            format!("https://www.redtube.com/?search={encoded}")
-        } else {
-            format!("https://www.redtube.com/?search={encoded}&page={p}")
-        };
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::redtube::parse::parse_redtube_search(&body, &url)
+        redtube::fetch_search(state, &key, p).await
     }
 
     async fn random(&self, ctx: &Context<'_>) -> Result<VideoResponse, AppError> {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let home_url = "https://www.redtube.com/";
-        let body = state.fetch.fetch_body(home_url).await?;
-        let search_res = crate::providers::redtube::parse::parse_redtube_search(&body, home_url)?;
-        if search_res.data.is_empty() {
-            return Err(AppError::Scraper("No videos found on homepage".to_string()));
-        }
-        let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % search_res.data.len();
-        let item = &search_res.data[idx];
-        let url = format!("https://www.redtube.com/{}", item.id);
-        let video_body = state.fetch.fetch_body(&url).await?;
-        crate::providers::redtube::parse::parse_redtube_get(&video_body)
+        redtube::fetch_random(state).await
     }
 
     async fn related(
@@ -262,12 +214,7 @@ impl RedtubeQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = format!(
-            "https://www.redtube.com/{}",
-            video_id.trim_start_matches('/')
-        );
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::redtube::parse::parse_redtube_search(&body, &url)
+        redtube::fetch_related(state, &video_id).await
     }
 }
 
@@ -282,9 +229,7 @@ impl XvideosQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = build_xvideos_url(&video_id);
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xvideos::parse::parse_xvideos_get(&body)
+        xvideos::fetch_get(state, &video_id).await
     }
 
     async fn search(
@@ -298,31 +243,14 @@ impl XvideosQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let p: u32 = page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-        let encoded = encode_query(&key);
-        let url = if p <= 1 {
-            format!("https://www.xvideos.com/?k={encoded}")
-        } else {
-            format!("https://www.xvideos.com/?k={encoded}&p={p}")
-        };
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xvideos::parse::parse_xvideos_search(&body, &url)
+        xvideos::fetch_search(state, &key, p).await
     }
 
     async fn random(&self, ctx: &Context<'_>) -> Result<VideoResponse, AppError> {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let home_url = "https://www.xvideos.com/";
-        let body = state.fetch.fetch_body(home_url).await?;
-        let search_res = crate::providers::xvideos::parse::parse_xvideos_search(&body, home_url)?;
-        if search_res.data.is_empty() {
-            return Err(AppError::Scraper("No videos found on homepage".to_string()));
-        }
-        let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % search_res.data.len();
-        let item = &search_res.data[idx];
-        let url = build_xvideos_url(&item.id);
-        let video_body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xvideos::parse::parse_xvideos_get(&video_body)
+        xvideos::fetch_random(state).await
     }
 
     async fn related(
@@ -334,9 +262,7 @@ impl XvideosQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = build_xvideos_url(&video_id);
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xvideos::parse::parse_xvideos_related(&body, &url)
+        xvideos::fetch_related(state, &video_id).await
     }
 }
 
@@ -351,9 +277,7 @@ impl XhamsterQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = build_xhamster_url(&video_id);
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xhamster::parse::parse_xhamster_get(&body)
+        xhamster::fetch_get(state, &video_id).await
     }
 
     async fn search(
@@ -367,34 +291,14 @@ impl XhamsterQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let p: u32 = page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-        let encoded = encode_query(&key);
-        let url = if p <= 1 {
-            format!("https://xhamster.com/search/{encoded}")
-        } else {
-            format!("https://xhamster.com/search/{encoded}?page={p}")
-        };
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xhamster::parse::parse_xhamster_search(&body, &url)
+        xhamster::fetch_search(state, &key, p).await
     }
 
     async fn random(&self, ctx: &Context<'_>) -> Result<VideoResponse, AppError> {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let newest_url = "https://xhamster.com/newest";
-        let body = state.fetch.fetch_body(newest_url).await?;
-        let search_res =
-            crate::providers::xhamster::parse::parse_xhamster_search(&body, newest_url)?;
-        if search_res.data.is_empty() {
-            return Err(AppError::Scraper(
-                "No videos found on newest page".to_string(),
-            ));
-        }
-        let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % search_res.data.len();
-        let item = &search_res.data[idx];
-        let url = build_xhamster_url(&item.id);
-        let video_body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xhamster::parse::parse_xhamster_get(&video_body)
+        xhamster::fetch_random(state).await
     }
 
     async fn related(
@@ -406,9 +310,7 @@ impl XhamsterQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = build_xhamster_url(&video_id);
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::xhamster::parse::parse_xhamster_search(&body, &url)
+        xhamster::fetch_related(state, &video_id).await
     }
 }
 
@@ -423,12 +325,7 @@ impl YoupornQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = format!(
-            "https://www.youporn.com/watch/{}",
-            video_id.trim_start_matches('/')
-        );
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::youporn::parse::parse_youporn_get(&body)
+        youporn::fetch_get(state, &video_id).await
     }
 
     async fn search(
@@ -442,31 +339,14 @@ impl YoupornQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let p: u32 = page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-        let encoded = encode_query(&key);
-        let url = if p <= 1 {
-            format!("https://www.youporn.com/search/?query={encoded}")
-        } else {
-            format!("https://www.youporn.com/search/?query={encoded}&page={p}")
-        };
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::youporn::parse::parse_youporn_search(&body, &url)
+        youporn::fetch_search(state, &key, p).await
     }
 
     async fn random(&self, ctx: &Context<'_>) -> Result<VideoResponse, AppError> {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let home_url = "https://www.youporn.com/";
-        let body = state.fetch.fetch_body(home_url).await?;
-        let search_res = crate::providers::youporn::parse::parse_youporn_search(&body, home_url)?;
-        if search_res.data.is_empty() {
-            return Err(AppError::Scraper("No videos found on homepage".to_string()));
-        }
-        let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % search_res.data.len();
-        let item = &search_res.data[idx];
-        let url = format!("https://www.youporn.com/watch/{}", item.id);
-        let video_body = state.fetch.fetch_body(&url).await?;
-        crate::providers::youporn::parse::parse_youporn_get(&video_body)
+        youporn::fetch_random(state).await
     }
 
     async fn related(
@@ -478,12 +358,7 @@ impl YoupornQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = validate_video_id(id)?;
-        let url = format!(
-            "https://www.youporn.com/watch/{}",
-            video_id.trim_start_matches('/')
-        );
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::youporn::parse::parse_youporn_search(&body, &url)
+        youporn::fetch_related(state, &video_id).await
     }
 }
 
@@ -500,10 +375,7 @@ impl EpornerQueries {
         let video_id = id
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| AppError::Validation("id is required".to_string()))?;
-        let clean_id = crate::providers::eporner::clean_eporner_id(&video_id);
-        let url = format!("https://www.eporner.com/api/v2/video/id/?id={clean_id}&format=json");
-        let body = state.fetch.fetch_body(&url).await?;
-        crate::providers::eporner::parse::parse_eporner_get(&body, &url)
+        eporner::fetch_get(state, &video_id).await
     }
 
     async fn search(
@@ -517,38 +389,14 @@ impl EpornerQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let p: u32 = page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-        let encoded = encode_query(&key);
-        let api_url = format!(
-            "https://www.eporner.com/api/v2/video/search/?query={encoded}&page={p}&per_page=30&format=json"
-        );
-        let web_url = if p <= 1 {
-            format!("https://www.eporner.com/search/{encoded}/")
-        } else {
-            format!("https://www.eporner.com/search/{encoded}/{p}/")
-        };
-        let body = state.fetch.fetch_body(&api_url).await?;
-        crate::providers::eporner::parse::parse_eporner_search(&body, &web_url)
+        eporner::fetch_search(state, &key, p).await
     }
 
     async fn random(&self, ctx: &Context<'_>) -> Result<VideoResponse, AppError> {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let weekly_api_url =
-            "https://www.eporner.com/api/v2/video/search/?order=top-weekly&per_page=30&format=json";
-        let weekly_web_url = "https://www.eporner.com/cat/all/SORT-top-weekly/";
-        let body = state.fetch.fetch_body(weekly_api_url).await?;
-        let search_res =
-            crate::providers::eporner::parse::parse_eporner_search(&body, weekly_web_url)?;
-        if search_res.data.is_empty() {
-            return Err(AppError::Scraper("No weekly top videos found".to_string()));
-        }
-        let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % search_res.data.len();
-        let item = &search_res.data[idx];
-        let clean_id = crate::providers::eporner::clean_eporner_id(&item.id);
-        let url = format!("https://www.eporner.com/api/v2/video/id/?id={clean_id}&format=json");
-        let video_body = state.fetch.fetch_body(&url).await?;
-        crate::providers::eporner::parse::parse_eporner_get(&video_body, &url)
+        eporner::fetch_random(state).await
     }
 
     async fn related(
@@ -562,29 +410,7 @@ impl EpornerQueries {
         let video_id = id
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| AppError::Validation("id is required".to_string()))?;
-        let clean_id = crate::providers::eporner::clean_eporner_id(&video_id);
-        let info_url =
-            format!("https://www.eporner.com/api/v2/video/id/?id={clean_id}&format=json");
-        let body = state.fetch.fetch_body(&info_url).await?;
-        let video_info = crate::providers::eporner::parse::parse_eporner_video_info(&body)?;
-
-        let keyword = video_info
-            .keywords
-            .as_deref()
-            .and_then(|k| {
-                k.split(',')
-                    .map(|s| s.trim())
-                    .find(|s| !s.is_empty() && s.len() > 2)
-            })
-            .unwrap_or("porn");
-
-        let encoded_key = encode_query(keyword);
-        let search_url = format!(
-            "https://www.eporner.com/api/v2/video/search/?query={encoded_key}&per_page=30&format=json"
-        );
-        let web_url = format!("https://www.eporner.com/video-{clean_id}/");
-        let search_body = state.fetch.fetch_body(&search_url).await?;
-        crate::providers::eporner::parse::parse_eporner_search(&search_body, &web_url)
+        eporner::fetch_related(state, &video_id).await
     }
 }
 
@@ -599,16 +425,7 @@ impl TxxxQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
-        let id_num: u64 = video_id
-            .trim()
-            .parse()
-            .map_err(|_| AppError::Validation("Invalid video id: must be numeric".to_string()))?;
-        let million = (id_num / 1_000_000) * 1_000_000;
-        let thousand = (id_num / 1_000) * 1_000;
-        let api_url =
-            format!("https://txxx.com/api/json/video/86400/{million}/{thousand}/{id_num}.json");
-        let body = state.fetch.fetch_body(&api_url).await?;
-        crate::providers::txxx::parse::parse_txxx_get(&body)
+        txxx::fetch_get(state, &video_id).await
     }
 
     async fn search(
@@ -622,22 +439,14 @@ impl TxxxQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let p: u32 = page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-        let encoded = encode_query(&key);
-        let api_url = format!(
-            "https://txxx.com/api/videos2.php?params=259200/str/relevance/60/search..{p}.all..&s={encoded}"
-        );
-        let body = state.fetch.fetch_body(&api_url).await?;
-        crate::providers::txxx::parse::parse_txxx_search(&body, p)
+        txxx::fetch_search(state, &key, p).await
     }
 
     async fn random(&self, ctx: &Context<'_>) -> Result<serde_json::Value, AppError> {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        let api_url =
-            "https://txxx.com/api/json/videos2/14400/str/most-popular/60/..1.all..day.json";
-        let body = state.fetch.fetch_body(api_url).await?;
-        crate::providers::txxx::parse::parse_txxx_random(&body, api_url)
+        txxx::fetch_random(state).await
     }
 
     async fn related(
@@ -649,17 +458,7 @@ impl TxxxQueries {
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
-        let id_num: u64 = video_id
-            .trim()
-            .parse()
-            .map_err(|_| AppError::Validation("Invalid video id: must be numeric".to_string()))?;
-        let million = (id_num / 1_000_000) * 1_000_000;
-        let thousand = (id_num / 1_000) * 1_000;
-        let api_url = format!(
-            "https://txxx.com/api/json/videos_related2/432000/50/{million}/{thousand}/{id_num}.all.1.json"
-        );
-        let body = state.fetch.fetch_body(&api_url).await?;
-        crate::providers::txxx::parse::parse_txxx_related(&body, &video_id, 1)
+        txxx::fetch_related(state, &video_id, 1).await
     }
 }
 
