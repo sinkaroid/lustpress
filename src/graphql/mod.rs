@@ -433,32 +433,39 @@ impl TxxxQueries {
         ctx: &Context<'_>,
         key: String,
         page: Option<String>,
-    ) -> Result<serde_json::Value, AppError> {
+    ) -> Result<async_graphql::Json<txxx::parse::TxxxSearchResponse>, AppError> {
         validate_search_key(&key)?;
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let p: u32 = page.as_deref().unwrap_or("1").parse().unwrap_or(1);
-        txxx::fetch_search(state, &key, p).await
+        Ok(async_graphql::Json(
+            txxx::fetch_search(state, &key, p).await?,
+        ))
     }
 
-    async fn random(&self, ctx: &Context<'_>) -> Result<serde_json::Value, AppError> {
+    async fn random(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<async_graphql::Json<txxx::parse::TxxxRandomResponse>, AppError> {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
-        txxx::fetch_random(state).await
+        Ok(async_graphql::Json(txxx::fetch_random(state).await?))
     }
 
     async fn related(
         &self,
         ctx: &Context<'_>,
         id: Option<String>,
-    ) -> Result<serde_json::Value, AppError> {
+    ) -> Result<async_graphql::Json<txxx::parse::TxxxRelatedResponse>, AppError> {
         let state = ctx
             .data::<AppState>()
             .map_err(|e| AppError::Internal(e.message))?;
         let video_id = id.ok_or_else(|| AppError::Validation("id is required".to_string()))?;
-        txxx::fetch_related(state, &video_id, 1).await
+        Ok(async_graphql::Json(
+            txxx::fetch_related(state, &video_id, 1).await?,
+        ))
     }
 }
 
@@ -537,7 +544,6 @@ pub async fn graphql_get_handler(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::config::Config;

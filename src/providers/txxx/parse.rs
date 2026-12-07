@@ -1,7 +1,67 @@
 use crate::error::AppError;
-use crate::model::{VideoDetails, VideoResponse};
-use serde::Deserialize;
+use crate::model::{StringOrNum, VideoDetails, VideoResponse};
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fmt;
+
+/// Deserializes `Option<Vec<String>>` from either a JSON array (`["A", "B"]`) or a sparse PHP
+/// JSON object (`{"0": "A", "5": "B"}`), returning `None` for `null`/missing fields.
+fn deserialize_opt_string_seq_or_map<'de, D>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct SeqOrMapVisitor;
+
+    impl<'de> Visitor<'de> for SeqOrMapVisitor {
+        type Value = Option<Vec<String>>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("null, a sequence of strings, or a map of strings")
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            deserializer.deserialize_any(self)
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: SeqAccess<'de>,
+        {
+            let mut items = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+            while let Some(val) = seq.next_element::<String>()? {
+                items.push(val);
+            }
+            Ok(Some(items))
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            let mut items = Vec::with_capacity(map.size_hint().unwrap_or(0));
+            while let Some((_, val)) = map.next_entry::<IgnoredAny, String>()? {
+                items.push(val);
+            }
+            Ok(Some(items))
+        }
+    }
+
+    deserializer.deserialize_option(SeqOrMapVisitor)
+}
 
 #[derive(Debug, Deserialize)]
 pub struct TxxxCategory {
@@ -12,8 +72,8 @@ pub struct TxxxCategory {
 pub struct TxxxStatistics {
     pub viewed: Option<String>,
     pub rating: Option<String>,
-    pub likes: Option<serde_json::Value>,
-    pub dislikes: Option<serde_json::Value>,
+    pub likes: Option<StringOrNum>,
+    pub dislikes: Option<StringOrNum>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -23,7 +83,7 @@ pub struct TxxxChannel {
 
 #[derive(Debug, Deserialize)]
 pub struct TxxxVideoRaw {
-    pub video_id: serde_json::Value,
+    pub video_id: Option<StringOrNum>,
     pub title: Option<String>,
     pub dir: Option<String>,
     pub duration: Option<String>,
@@ -35,6 +95,7 @@ pub struct TxxxVideoRaw {
     pub categories: Option<HashMap<String, TxxxCategory>>,
     pub tags: Option<HashMap<String, TxxxCategory>>,
     pub models: Option<HashMap<String, TxxxCategory>>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_seq_or_map")]
     pub models_suggested: Option<Vec<String>>,
 }
 
@@ -51,11 +112,11 @@ pub fn parse_txxx_get(bytes: &[u8]) -> Result<VideoResponse, AppError> {
         .video
         .ok_or_else(|| AppError::Scraper("Invalid API response".to_string()))?;
 
-    let video_id_str = match &video.video_id {
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => s.clone(),
-        _ => "None".to_string(),
-    };
+    let video_id_str = video
+        .video_id
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "None".to_string());
 
     let categories: Vec<String> = video
         .categories
@@ -142,15 +203,15 @@ pub fn parse_txxx_get(bytes: &[u8]) -> Result<VideoResponse, AppError> {
 
 #[derive(Debug, Deserialize)]
 pub struct TxxxSearchVideoRaw {
-    pub video_id: serde_json::Value,
+    pub video_id: Option<StringOrNum>,
     pub title: Option<String>,
     pub dir: Option<String>,
     pub duration: Option<String>,
-    pub video_viewed: Option<serde_json::Value>,
-    pub rating: Option<serde_json::Value>,
+    pub video_viewed: Option<StringOrNum>,
+    pub rating: Option<StringOrNum>,
     pub post_date: Option<String>,
-    pub likes: Option<serde_json::Value>,
-    pub dislikes: Option<serde_json::Value>,
+    pub likes: Option<StringOrNum>,
+    pub dislikes: Option<StringOrNum>,
     pub scr: Option<String>,
     pub categories: Option<String>,
 }
@@ -158,78 +219,131 @@ pub struct TxxxSearchVideoRaw {
 #[derive(Debug, Deserialize)]
 pub struct TxxxSearchResponseRaw {
     pub videos: Option<Vec<TxxxSearchVideoRaw>>,
-    pub total_count: Option<serde_json::Value>,
-    pub pages: Option<serde_json::Value>,
+    pub total_count: Option<StringOrNum>,
+    pub pages: Option<StringOrNum>,
 }
 
-pub fn parse_txxx_search(bytes: &[u8], page: u32) -> Result<serde_json::Value, AppError> {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TxxxSearchItem {
+    pub video_id: Option<StringOrNum>,
+    pub title: String,
+    pub dir: String,
+    pub duration: String,
+    pub views: Option<StringOrNum>,
+    pub rating: Option<StringOrNum>,
+    pub uploaded: Option<String>,
+    pub likes: Option<StringOrNum>,
+    pub dislikes: Option<StringOrNum>,
+    pub image: Option<String>,
+    pub categories: Vec<String>,
+    pub embed: String,
+}
+
+impl From<TxxxSearchVideoRaw> for TxxxSearchItem {
+    fn from(v: TxxxSearchVideoRaw) -> Self {
+        let vid_str = v
+            .video_id
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let categories = v
+            .categories
+            .as_deref()
+            .map(|c| c.split(',').map(str::to_owned).collect())
+            .unwrap_or_default();
+
+        Self {
+            video_id: v.video_id,
+            title: v.title.unwrap_or_default(),
+            dir: v.dir.unwrap_or_default(),
+            duration: v.duration.unwrap_or_default(),
+            views: v.video_viewed,
+            rating: v.rating,
+            uploaded: v.post_date,
+            likes: v.likes,
+            dislikes: v.dislikes,
+            image: v.scr,
+            categories,
+            embed: format!("https://txxx.com/embed/{vid_str}/"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TxxxSearchResponse {
+    pub success: bool,
+    pub total_count: String,
+    pub pages: u64,
+    pub page: u32,
+    pub data: Vec<TxxxSearchItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TxxxRelatedItem {
+    pub id: String,
+    pub title: String,
+    pub image: String,
+    pub duration: String,
+    pub views: String,
+    pub rating: String,
+    pub uploader: String,
+    pub link: String,
+    pub video: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TxxxRelatedResponse {
+    pub success: bool,
+    pub total_count: String,
+    pub pages: u64,
+    pub page: u32,
+    pub data: Vec<TxxxRelatedItem>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TxxxRandomResponse {
+    pub success: bool,
+    pub data: TxxxSearchItem,
+    pub source: String,
+}
+
+pub fn parse_txxx_search(bytes: &[u8], page: u32) -> Result<TxxxSearchResponse, AppError> {
     let raw: TxxxSearchResponseRaw = serde_json::from_slice(bytes)
         .map_err(|e| AppError::Scraper(format!("Invalid search response: {e}")))?;
 
     let videos = raw.videos.unwrap_or_default();
-    let total_count = match raw.total_count {
-        Some(serde_json::Value::Number(n)) => n.to_string(),
-        Some(serde_json::Value::String(s)) => s,
-        _ => videos.len().to_string(),
-    };
+    let total_count = raw
+        .total_count
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| videos.len().to_string());
+    let pages = raw
+        .pages
+        .as_ref()
+        .and_then(StringOrNum::as_u64)
+        .unwrap_or(1);
 
-    let pages = match raw.pages {
-        Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(1),
-        Some(serde_json::Value::String(s)) => s.parse().unwrap_or(1),
-        _ => 1,
-    };
+    let data: Vec<TxxxSearchItem> = videos.into_iter().map(TxxxSearchItem::from).collect();
 
-    let data: Vec<serde_json::Value> = videos
-        .into_iter()
-        .map(|v| {
-            let vid_str = match &v.video_id {
-                serde_json::Value::Number(n) => n.to_string(),
-                serde_json::Value::String(s) => s.clone(),
-                _ => "".to_string(),
-            };
-
-            let cats: Vec<&str> = v
-                .categories
-                .as_deref()
-                .map(|c| c.split(',').collect())
-                .unwrap_or_default();
-            let embed = format!("https://txxx.com/embed/{vid_str}/");
-
-            serde_json::json!({
-                "video_id": v.video_id,
-                "title": v.title.unwrap_or_default(),
-                "dir": v.dir.unwrap_or_default(),
-                "duration": v.duration.unwrap_or_default(),
-                "views": v.video_viewed,
-                "rating": v.rating,
-                "uploaded": v.post_date,
-                "likes": v.likes,
-                "dislikes": v.dislikes,
-                "image": v.scr,
-                "categories": cats,
-                "embed": embed,
-            })
-        })
-        .collect();
-
-    Ok(serde_json::json!({
-        "success": true,
-        "total_count": total_count,
-        "pages": pages,
-        "page": page,
-        "data": data,
-    }))
+    Ok(TxxxSearchResponse {
+        success: true,
+        total_count,
+        pages,
+        page,
+        data,
+    })
 }
 
 #[derive(Debug, Deserialize)]
 pub struct TxxxRelatedVideoRaw {
-    pub video_id: serde_json::Value,
+    pub video_id: Option<StringOrNum>,
     pub title: Option<String>,
     pub scr: Option<String>,
     pub thumb: Option<String>,
     pub duration: Option<String>,
-    pub video_viewed: Option<serde_json::Value>,
-    pub rating: Option<serde_json::Value>,
+    pub video_viewed: Option<StringOrNum>,
+    pub rating: Option<StringOrNum>,
     pub username: Option<String>,
     pub display_name: Option<String>,
     pub dir: Option<String>,
@@ -238,120 +352,90 @@ pub struct TxxxRelatedVideoRaw {
 #[derive(Debug, Deserialize)]
 pub struct TxxxRelatedResponseRaw {
     pub videos: Option<Vec<TxxxRelatedVideoRaw>>,
-    pub total_count: Option<serde_json::Value>,
-    pub pages: Option<serde_json::Value>,
+    pub total_count: Option<StringOrNum>,
+    pub pages: Option<StringOrNum>,
 }
 
 pub fn parse_txxx_related(
     bytes: &[u8],
     id: &str,
     page: u32,
-) -> Result<serde_json::Value, AppError> {
+) -> Result<TxxxRelatedResponse, AppError> {
     let raw: TxxxRelatedResponseRaw = serde_json::from_slice(bytes)
         .map_err(|e| AppError::Scraper(format!("Invalid related response: {e}")))?;
 
     let videos = raw.videos.unwrap_or_default();
-    let total_count = match raw.total_count {
-        Some(serde_json::Value::Number(n)) => n.to_string(),
-        Some(serde_json::Value::String(s)) => s,
-        _ => "0".to_string(),
-    };
+    let total_count = raw
+        .total_count
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "0".to_string());
+    let pages = raw
+        .pages
+        .as_ref()
+        .and_then(StringOrNum::as_u64)
+        .unwrap_or(1);
 
-    let pages = match raw.pages {
-        Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(1),
-        Some(serde_json::Value::String(s)) => s.parse().unwrap_or(1),
-        _ => 1,
-    };
-
-    let data: Vec<serde_json::Value> = videos
+    let data: Vec<TxxxRelatedItem> = videos
         .into_iter()
         .map(|v| {
-            let vid_str = match &v.video_id {
-                serde_json::Value::Number(n) => n.to_string(),
-                serde_json::Value::String(s) => s.clone(),
-                _ => "".to_string(),
-            };
-
-            let img = v.scr.or(v.thumb).unwrap_or_default();
+            let vid_str = v
+                .video_id
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            let image = v.scr.or(v.thumb).unwrap_or_default();
             let uploader = v.username.or(v.display_name).unwrap_or_default();
             let dir = v.dir.unwrap_or_default();
 
-            serde_json::json!({
-                "id": vid_str,
-                "title": v.title.unwrap_or_default(),
-                "image": img,
-                "duration": v.duration.unwrap_or_else(|| "None".to_string()),
-                "views": v.video_viewed.map(|v| v.to_string()).unwrap_or_else(|| "0".to_string()),
-                "rating": v.rating.map(|r| r.to_string()).unwrap_or_else(|| "0".to_string()),
-                "uploader": uploader,
-                "link": format!("https://txxx.com/videos/{vid_str}/{dir}/"),
-                "video": format!("https://txxx.com/embed/{vid_str}/"),
-            })
+            TxxxRelatedItem {
+                link: format!("https://txxx.com/videos/{vid_str}/{dir}/"),
+                video: format!("https://txxx.com/embed/{vid_str}/"),
+                id: vid_str,
+                title: v.title.unwrap_or_default(),
+                image,
+                duration: v.duration.unwrap_or_else(|| "None".to_string()),
+                views: v
+                    .video_viewed
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "0".to_string()),
+                rating: v
+                    .rating
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "0".to_string()),
+                uploader,
+            }
         })
         .collect();
 
-    Ok(serde_json::json!({
-        "success": true,
-        "total_count": total_count,
-        "pages": pages,
-        "page": page,
-        "data": data,
-        "source": format!("https://txxx.com/videos/{id}/"),
-    }))
+    Ok(TxxxRelatedResponse {
+        success: true,
+        total_count,
+        pages,
+        page,
+        data,
+        source: format!("https://txxx.com/videos/{id}/"),
+    })
 }
 
-pub fn parse_txxx_random(bytes: &[u8], source_url: &str) -> Result<serde_json::Value, AppError> {
+pub fn parse_txxx_random(bytes: &[u8], source_url: &str) -> Result<TxxxRandomResponse, AppError> {
     let raw: TxxxSearchResponseRaw = serde_json::from_slice(bytes)
         .map_err(|e| AppError::Scraper(format!("Invalid random response: {e}")))?;
 
     let videos = raw.videos.unwrap_or_default();
-    if videos.is_empty() {
-        return Err(AppError::Scraper(
-            "No videos returned from upstream".to_string(),
-        ));
-    }
+    let picked = crate::util::take_random_item(videos)
+        .ok_or_else(|| AppError::Scraper("No videos returned from upstream".to_string()))?;
 
-    // Pick random index
-    let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % videos.len();
-    let v = &videos[idx];
-
-    let vid_str = match &v.video_id {
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => s.clone(),
-        _ => "".to_string(),
-    };
-
-    let cats: Vec<&str> = v
-        .categories
-        .as_deref()
-        .map(|c| c.split(',').collect())
-        .unwrap_or_default();
-    let embed = format!("https://txxx.com/embed/{vid_str}/");
-
-    let data = serde_json::json!({
-        "video_id": v.video_id,
-        "title": v.title.as_deref().unwrap_or_default(),
-        "dir": v.dir.as_deref().unwrap_or_default(),
-        "duration": v.duration.as_deref().unwrap_or_default(),
-        "views": v.video_viewed,
-        "rating": v.rating,
-        "uploaded": v.post_date,
-        "likes": v.likes,
-        "dislikes": v.dislikes,
-        "image": v.scr,
-        "categories": cats,
-        "embed": embed,
-    });
-
-    Ok(serde_json::json!({
-        "success": true,
-        "data": data,
-        "source": source_url,
-    }))
+    Ok(TxxxRandomResponse {
+        success: true,
+        data: TxxxSearchItem::from(picked),
+        source: source_url.to_string(),
+    })
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -434,24 +518,86 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_txxx_get_sparse_map_models_suggested() {
+        let trimmed_21582607 = r#"{
+            "video": {
+                "video_id": "21582607",
+                "dir": "lesbians-in-hot-1",
+                "title": "Lesbians In Hot 1",
+                "post_date": "2026-02-27 13:55:09",
+                "duration": "6:06",
+                "thumb": "https://tn.txxx.tube/contents/videos_screenshots/21582000/21582607/288x162/1.jpg",
+                "thumbsrc": "https://tn.txxx.tube/contents/videos_screenshots/21582000/21582607/preview.jpg",
+                "statistics": {"viewed": "295", "rating": "0.0000", "likes": 0, "dislikes": 0},
+                "channel": {"title": "1Pass"},
+                "categories": {"7": {"title": "Big Ass"}},
+                "models": {"179455": {"title": "Amanda Rendall"}},
+                "tags": {"203305": {"title": "3some"}},
+                "models_suggested": {"0": "Amanda Rendall", "1": "Leila Bee", "5": "Harley Kent", "7": "Natasha Marley"}
+            }
+        }"#;
+
+        let res = parse_txxx_get(trimmed_21582607.as_bytes())
+            .expect("sparse map models_suggested must deserialize cleanly");
+        assert_eq!(res.data.id, "21582607");
+        assert_eq!(res.data.models, vec!["Amanda Rendall"]);
+
+        let fallback_only =
+            trimmed_21582607.replace(r#""models": {"179455": {"title": "Amanda Rendall"}},"#, "");
+        let res_fallback = parse_txxx_get(fallback_only.as_bytes())
+            .expect("fallback to sparse map models_suggested must work");
+        assert_eq!(
+            res_fallback.data.models,
+            vec![
+                "Amanda Rendall",
+                "Leila Bee",
+                "Harley Kent",
+                "Natasha Marley"
+            ]
+        );
+
+        let null_suggested = trimmed_21582607.replace(
+            r#""models_suggested": {"0": "Amanda Rendall", "1": "Leila Bee", "5": "Harley Kent", "7": "Natasha Marley"}"#,
+            r#""models_suggested": null"#,
+        );
+        let res_null = parse_txxx_get(null_suggested.as_bytes())
+            .expect("null models_suggested must deserialize cleanly");
+        assert_eq!(res_null.data.id, "21582607");
+    }
+
+    #[test]
     fn test_parse_txxx_search_related_random_real_payloads() {
         let search = parse_txxx_search(TXXX_SEARCH_JSON.as_bytes(), 1).expect("TXXX search");
-        assert_eq!(search["total_count"], "48");
-        assert_eq!(search["data"][0]["video_id"], "6709960");
-        assert_eq!(search["data"][0]["title"], "junior femboy teasing");
+        assert_eq!(search.total_count, "48");
+        assert_eq!(
+            search.data[0]
+                .video_id
+                .as_ref()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("6709960")
+        );
+        assert_eq!(search.data[0].title, "junior femboy teasing");
 
         let rel =
             parse_txxx_related(TXXX_RELATED_JSON.as_bytes(), "5309183", 1).expect("TXXX related");
-        assert_eq!(rel["total_count"], "190902");
-        assert_eq!(rel["data"][0]["id"], "20916759");
-        assert_eq!(rel["data"][0]["uploader"], "Adult Prime Videos");
+        assert_eq!(rel.total_count, "190902");
+        assert_eq!(rel.data[0].id, "20916759");
+        assert_eq!(rel.data[0].uploader, "Adult Prime Videos");
 
         let rnd = parse_txxx_random(
             TXXX_RANDOM_JSON.as_bytes(),
             "https://txxx.com/api/json/videos2/14400/str/most-popular/60/..1.all..day.json",
         )
         .expect("TXXX random");
-        assert_eq!(rnd["data"]["video_id"], "21876495");
-        assert_eq!(rnd["data"]["title"], "369-ana-cocoon-whato-sfs");
+        assert_eq!(
+            rnd.data
+                .video_id
+                .as_ref()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("21876495")
+        );
+        assert_eq!(rnd.data.title, "369-ana-cocoon-whato-sfs");
     }
 }

@@ -1,5 +1,5 @@
 use crate::error::AppError;
-use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
+use crate::model::{SearchItem, SearchResponse, StringOrNum, VideoDetails, VideoResponse};
 use crate::util::second_to_minute;
 use serde::{Deserialize, Serialize};
 
@@ -16,8 +16,8 @@ pub struct EpornerApiVideo {
     pub id: String,
     pub title: Option<String>,
     pub keywords: Option<String>,
-    pub views: Option<serde_json::Value>,
-    pub rate: Option<serde_json::Value>,
+    pub views: Option<StringOrNum>,
+    pub rate: Option<StringOrNum>,
     pub url: Option<String>,
     pub added: Option<String>,
     pub length_sec: Option<u64>,
@@ -35,20 +35,13 @@ pub struct EpornerSearchApiResponse {
     pub videos: Option<Vec<EpornerApiVideo>>,
 }
 
-fn value_to_string(v: Option<&serde_json::Value>) -> Option<String> {
-    match v {
-        Some(serde_json::Value::String(s)) => Some(s.clone()),
-        Some(serde_json::Value::Number(n)) => Some(n.to_string()),
-        _ => None,
-    }
-}
-
-fn parse_rate_to_f64(v: Option<&serde_json::Value>) -> Option<f64> {
-    match v {
-        Some(serde_json::Value::Number(n)) => n.as_f64(),
-        Some(serde_json::Value::String(s)) => s.parse::<f64>().ok(),
-        _ => None,
-    }
+fn take_first_thumb_src(
+    default_thumb: Option<EpornerThumb>,
+    thumbs: Option<Vec<EpornerThumb>>,
+) -> Option<String> {
+    default_thumb
+        .and_then(|t| t.src)
+        .or_else(|| thumbs.and_then(|ts| ts.into_iter().next().and_then(|t| t.src)))
 }
 
 pub fn clean_eporner_id(raw: &str) -> &str {
@@ -80,34 +73,30 @@ pub fn parse_eporner_video_info(body: &[u8]) -> Result<EpornerApiVideo, AppError
 pub fn parse_eporner_get(body: &[u8], _url: &str) -> Result<VideoResponse, AppError> {
     let video = parse_eporner_video_info(body)?;
 
-    let clean_id = &video.id;
+    let clean_id = video.id;
     let full_id = format!("video-{clean_id}");
-    let title = video.title.clone().unwrap_or_else(|| "None".to_string());
-
-    let image = video
-        .default_thumb
-        .as_ref()
-        .and_then(|t| t.src.clone())
-        .or_else(|| {
-            video
-                .thumbs
-                .as_ref()
-                .and_then(|ts| ts.first())
-                .and_then(|t| t.src.clone())
-        });
+    let title = video.title.unwrap_or_else(|| "None".to_string());
+    let image = take_first_thumb_src(video.default_thumb, video.thumbs);
 
     let duration = video
         .length_sec
         .map(second_to_minute)
-        .or_else(|| video.length_min.clone())
+        .or(video.length_min)
         .unwrap_or_else(|| "0min, 0sec".to_string());
 
-    let views = value_to_string(video.views.as_ref()).unwrap_or_else(|| "0".to_string());
+    let views = video
+        .views
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "0".to_string());
 
     // Convert 5-star rate into 100% percentage scale matching legacy format (e.g. 4.57 -> "91.40")
-    let rating =
-        parse_rate_to_f64(video.rate.as_ref()).map(|r| format!("{:.2}", (r / 5.0) * 100.0));
-    let uploaded = video.added.clone().unwrap_or_else(|| "None".to_string());
+    let rating = video
+        .rate
+        .as_ref()
+        .and_then(StringOrNum::as_f64)
+        .map(|r| format!("{:.2}", (r / 5.0) * 100.0));
+    let uploaded = video.added.unwrap_or_else(|| "None".to_string());
 
     let tags: Vec<String> = video
         .keywords
@@ -120,12 +109,10 @@ pub fn parse_eporner_get(body: &[u8], _url: &str) -> Result<VideoResponse, AppEr
 
     let source = video
         .url
-        .clone()
         .unwrap_or_else(|| format!("https://www.eporner.com/{full_id}/"));
 
     let embed = video
         .embed
-        .clone()
         .unwrap_or_else(|| format!("https://www.eporner.com/embed/{clean_id}/"));
 
     let image_asset = image.clone().unwrap_or_else(|| "None".to_string());
@@ -167,32 +154,23 @@ pub fn parse_eporner_search(body: &[u8], url: &str) -> Result<SearchResponse, Ap
     let mut items = Vec::with_capacity(videos.len());
 
     for video in videos {
-        let clean_id = &video.id;
+        let clean_id = video.id;
         let id = format!("video-{clean_id}");
         let link = video
             .url
-            .clone()
             .unwrap_or_else(|| format!("https://www.eporner.com/{id}/"));
         let title = video.title;
-        let image = video
-            .default_thumb
-            .as_ref()
-            .and_then(|t| t.src.clone())
-            .or_else(|| {
-                video
-                    .thumbs
-                    .as_ref()
-                    .and_then(|ts| ts.first())
-                    .and_then(|t| t.src.clone())
-            });
+        let image = take_first_thumb_src(video.default_thumb, video.thumbs);
         let duration = video.length_min;
         // Search rating formatted as percentage e.g. "91%" matching legacy
-        let rating =
-            parse_rate_to_f64(video.rate.as_ref()).map(|r| format!("{:.0}%", (r / 5.0) * 100.0));
-        let views = value_to_string(video.views.as_ref());
+        let rating = video
+            .rate
+            .as_ref()
+            .and_then(StringOrNum::as_f64)
+            .map(|r| format!("{:.0}%", (r / 5.0) * 100.0));
+        let views = video.views.as_ref().map(ToString::to_string);
         let embed = video
             .embed
-            .clone()
             .unwrap_or_else(|| format!("https://www.eporner.com/embed/{clean_id}/"));
 
         items.push(SearchItem {
@@ -220,7 +198,6 @@ pub fn parse_eporner_related(body: &[u8], url: &str) -> Result<SearchResponse, A
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 

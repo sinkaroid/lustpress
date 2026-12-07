@@ -1,39 +1,43 @@
 use crate::error::AppError;
 use crate::model::{SearchItem, SearchResponse, VideoDetails, VideoResponse};
 use crate::util::{
-    second_to_minute, slice_before_footer, slice_head_meta, slice_list_window, slice_tag_window,
-    static_selector,
+    elem_first, second_to_minute, select_all, select_first, slice_before_footer, slice_head_meta,
+    slice_list_window, slice_tag_window, static_selector,
 };
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
-static SEL_CANONICAL: LazyLock<Selector> =
+static SEL_CANONICAL: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("link[rel='canonical']"));
-static SEL_OG_TITLE: LazyLock<Selector> =
+static SEL_OG_TITLE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:title']"));
-static SEL_OG_IMAGE: LazyLock<Selector> =
+static SEL_OG_IMAGE: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:image']"));
-static SEL_OG_DURATION: LazyLock<Selector> =
+static SEL_OG_DURATION: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[property='og:video:duration']"));
-static SEL_VIEWS: LazyLock<Selector> = LazyLock::new(|| static_selector("span.video_view_count"));
-static SEL_RATING: LazyLock<Selector> =
+static SEL_VIEWS: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("span.video_view_count"));
+static SEL_RATING: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("div.rating_percent.js_rating_percent"));
-static SEL_PUBLISH: LazyLock<Selector> =
+static SEL_PUBLISH: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("span.video-infobox-date-added"));
-static SEL_PLAYER: LazyLock<Selector> =
+static SEL_PLAYER: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("meta[name='twitter:player']"));
-static SEL_TAGS: LazyLock<Selector> = LazyLock::new(|| {
+static SEL_TAGS: LazyLock<Option<Selector>> = LazyLock::new(|| {
     static_selector(
         "a.item.video_carousel_item.video_carousel_category, a.item.video_carousel_item.video_carousel_tag",
     )
 });
-static SEL_MODELS: LazyLock<Selector> =
+static SEL_MODELS: LazyLock<Option<Selector>> =
     LazyLock::new(|| static_selector("div.pornstar-name.pornstarPopupWrapper a"));
 
-static SEL_SEARCH_LINKS: LazyLock<Selector> = LazyLock::new(|| static_selector("a.video_link"));
-static SEL_SEARCH_IMG: LazyLock<Selector> = LazyLock::new(|| static_selector("img"));
-static SEL_SEARCH_DURATION: LazyLock<Selector> = LazyLock::new(|| static_selector("span.duration"));
-static SEL_SEARCH_VIEWS: LazyLock<Selector> = LazyLock::new(|| static_selector("span.video_count"));
+static SEL_SEARCH_LINKS: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("a.video_link"));
+static SEL_SEARCH_IMG: LazyLock<Option<Selector>> = LazyLock::new(|| static_selector("img"));
+static SEL_SEARCH_DURATION: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("span.duration"));
+static SEL_SEARCH_VIEWS: LazyLock<Option<Selector>> =
+    LazyLock::new(|| static_selector("span.video_count"));
 
 fn slice_redtube_get_head(html: &str) -> Option<&str> {
     slice_head_meta(
@@ -86,55 +90,41 @@ pub(crate) fn slice_redtube_search(html: &str) -> &str {
 }
 
 fn extract_redtube_get(head_doc: &Html, details_doc: &Html) -> VideoResponse {
-    let link = head_doc
-        .select(&SEL_CANONICAL)
-        .next()
+    let link = select_first(head_doc, &SEL_CANONICAL)
         .and_then(|el| el.value().attr("href"))
         .unwrap_or("None")
         .to_string();
 
     let id = link.split('/').nth(3).unwrap_or("None").to_string();
 
-    let title = head_doc
-        .select(&SEL_OG_TITLE)
-        .next()
+    let title = select_first(head_doc, &SEL_OG_TITLE)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .trim()
         .to_string();
 
-    let image = head_doc
-        .select(&SEL_OG_IMAGE)
-        .next()
+    let image = select_first(head_doc, &SEL_OG_IMAGE)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let duration_sec: u64 = head_doc
-        .select(&SEL_OG_DURATION)
-        .next()
+    let duration_sec: u64 = select_first(head_doc, &SEL_OG_DURATION)
         .and_then(|el| el.value().attr("content"))
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     let duration = second_to_minute(duration_sec);
 
-    let views = details_doc
-        .select(&SEL_VIEWS)
-        .next()
+    let views = select_first(details_doc, &SEL_VIEWS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let rating = details_doc
-        .select(&SEL_RATING)
-        .next()
+    let rating = select_first(details_doc, &SEL_RATING)
         .and_then(|el| el.value().attr("data-percent"))
         .map(|p| format!("{p}%"))
         .unwrap_or_else(|| "None".to_string());
 
-    let publish = details_doc
-        .select(&SEL_PUBLISH)
-        .next()
+    let publish = select_first(details_doc, &SEL_PUBLISH)
         .map(|el| {
             el.text()
                 .collect::<String>()
@@ -145,21 +135,18 @@ fn extract_redtube_get(head_doc: &Html, details_doc: &Html) -> VideoResponse {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "None".to_string());
 
-    let video = head_doc
-        .select(&SEL_PLAYER)
-        .next()
+    let video = select_first(head_doc, &SEL_PLAYER)
         .and_then(|el| el.value().attr("content"))
         .unwrap_or("None")
         .to_string();
 
-    let tags: Vec<String> = details_doc
-        .select(&SEL_TAGS)
+    let tags: Vec<String> = select_all(details_doc, &SEL_TAGS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
 
     let mut models: Vec<String> = Vec::new();
-    for el in details_doc.select(&SEL_MODELS) {
+    for el in select_all(details_doc, &SEL_MODELS) {
         let name = el.text().collect::<String>().trim().to_string();
         if !name.is_empty()
             && !name.contains("Subscribe")
@@ -214,14 +201,13 @@ pub fn parse_redtube_get(body: &[u8]) -> Result<VideoResponse, AppError> {
 }
 
 fn extract_redtube_search_items(document: &Html) -> Vec<SearchItem> {
-    let views_list: Vec<String> = document
-        .select(&SEL_SEARCH_VIEWS)
+    let views_list: Vec<String> = select_all(document, &SEL_SEARCH_VIEWS)
         .map(|el| el.text().collect::<String>().trim().to_string())
         .collect();
 
     let mut items = Vec::new();
 
-    for (i, el) in document.select(&SEL_SEARCH_LINKS).enumerate() {
+    for (i, el) in select_all(document, &SEL_SEARCH_LINKS).enumerate() {
         let link_rel = el.value().attr("href").unwrap_or_default();
         if link_rel.contains("javascript:void(0)") {
             continue;
@@ -229,7 +215,7 @@ fn extract_redtube_search_items(document: &Html) -> Vec<SearchItem> {
 
         let id = link_rel.split('/').nth(1).unwrap_or("None").to_string();
 
-        let img_el = el.select(&SEL_SEARCH_IMG).next();
+        let img_el = elem_first(&el, &SEL_SEARCH_IMG);
         let title = img_el
             .and_then(|img| img.value().attr("alt"))
             .unwrap_or("None")
@@ -243,9 +229,7 @@ fn extract_redtube_search_items(document: &Html) -> Vec<SearchItem> {
             continue;
         }
 
-        let duration_raw = el
-            .select(&SEL_SEARCH_DURATION)
-            .next()
+        let duration_raw = elem_first(&el, &SEL_SEARCH_DURATION)
             .map(|d| d.text().collect::<String>())
             .unwrap_or_default();
 
@@ -307,9 +291,26 @@ pub fn parse_redtube_search(body: &[u8], url: &str) -> Result<SearchResponse, Ap
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_redtube_static_selectors_compile() {
+        assert!(SEL_CANONICAL.is_some());
+        assert!(SEL_OG_TITLE.is_some());
+        assert!(SEL_OG_IMAGE.is_some());
+        assert!(SEL_OG_DURATION.is_some());
+        assert!(SEL_VIEWS.is_some());
+        assert!(SEL_RATING.is_some());
+        assert!(SEL_PUBLISH.is_some());
+        assert!(SEL_PLAYER.is_some());
+        assert!(SEL_TAGS.is_some());
+        assert!(SEL_MODELS.is_some());
+        assert!(SEL_SEARCH_LINKS.is_some());
+        assert!(SEL_SEARCH_IMG.is_some());
+        assert!(SEL_SEARCH_DURATION.is_some());
+        assert!(SEL_SEARCH_VIEWS.is_some());
+    }
 
     const REDTUBE_GET_HTML: &str = r##"<!DOCTYPE html>
 <html>

@@ -102,12 +102,8 @@ pub async fn fetch_random(state: &AppState) -> Result<VideoResponse, AppError> {
         })
         .await?;
 
-    if search_res.data.is_empty() {
-        return Err(AppError::Scraper("No weekly top videos found".to_string()));
-    }
-
-    let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % search_res.data.len();
-    let random_item = &search_res.data[idx];
+    let random_item = crate::util::pick_random_item(&search_res.data)
+        .ok_or_else(|| AppError::Scraper("No weekly top videos found".to_string()))?;
     fetch_get(state, &random_item.id).await
 }
 

@@ -1,4 +1,13 @@
-#![deny(clippy::unwrap_used, clippy::expect_used)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::undocumented_unsafe_blocks,
+        clippy::indexing_slicing
+    )
+)]
 
 use lustpress::config::Config;
 use lustpress::routes::create_router;
@@ -17,6 +26,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(|v| lustpress::config::parse_bool_env(&v))
         .unwrap_or(false)
     {
+        // SAFETY: `PR_SET_THP_DISABLE` with arg2=1 is a standard Linux prctl syscall flag on the current thread/process.
         unsafe {
             libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
         }

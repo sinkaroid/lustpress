@@ -22,17 +22,89 @@ pub fn format_locale_date() -> String {
 #[inline]
 pub fn trim_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim(0)` is a thread-safe glibc FFI call taking a valid integer pad parameter.
     unsafe {
         libc::malloc_trim(0);
     }
 }
 
-/// Helper to compile static CSS selectors at startup without `.unwrap()` at call sites
-pub fn static_selector(selector_str: &'static str) -> scraper::Selector {
-    match scraper::Selector::parse(selector_str) {
-        Ok(s) => s,
-        Err(err) => panic!("Invalid static CSS selector '{selector_str}': {err:?}"),
+/// Compile a static CSS selector into `Option<Selector>` without panicking at runtime.
+pub fn static_selector(selector_str: &'static str) -> Option<scraper::Selector> {
+    scraper::Selector::parse(selector_str).ok()
+}
+
+/// Compile a static regex pattern into `Option<Regex>` without panicking at runtime.
+pub fn static_regex(pattern: &'static str) -> Option<regex::Regex> {
+    regex::Regex::new(pattern).ok()
+}
+
+/// Return the first matching element for an optional compiled selector.
+#[inline]
+pub fn select_first<'a>(
+    doc: &'a scraper::Html,
+    sel: &Option<scraper::Selector>,
+) -> Option<scraper::ElementRef<'a>> {
+    sel.as_ref().and_then(|s| doc.select(s).next())
+}
+
+/// Iterate matching elements for an optional compiled selector without panicking.
+#[inline]
+pub fn select_all<'a>(
+    doc: &'a scraper::Html,
+    sel: &'a Option<scraper::Selector>,
+) -> impl Iterator<Item = scraper::ElementRef<'a>> {
+    sel.iter().flat_map(|s| doc.select(s))
+}
+
+/// Return the first matching child element for an optional compiled selector.
+#[inline]
+pub fn elem_first<'a>(
+    el: &scraper::ElementRef<'a>,
+    sel: &Option<scraper::Selector>,
+) -> Option<scraper::ElementRef<'a>> {
+    sel.as_ref().and_then(|s| el.select(s).next())
+}
+
+/// Iterate matching child elements for an optional compiled selector.
+#[inline]
+pub fn elem_all<'a>(
+    el: &'a scraper::ElementRef<'a>,
+    sel: &'a Option<scraper::Selector>,
+) -> impl Iterator<Item = scraper::ElementRef<'a>> {
+    sel.iter().flat_map(|s| el.select(s))
+}
+
+/// Picks a pseudo-random element from a non-empty slice without unchecked indexing.
+#[inline]
+pub fn pick_random_item<T>(items: &[T]) -> Option<&T> {
+    if items.is_empty() {
+        return None;
     }
+    let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % items.len();
+    items.get(idx)
+}
+
+/// Removes and returns a pseudo-random owned item from a `Vec` in O(1) without cloning.
+#[inline]
+pub fn take_random_item<T>(mut items: Vec<T>) -> Option<T> {
+    if items.is_empty() {
+        return None;
+    }
+    let idx = (chrono::Local::now().timestamp_subsec_nanos() as usize) % items.len();
+    Some(items.swap_remove(idx))
+}
+
+/// Extract a capture group string from an optional compiled regex without panicking.
+#[inline]
+pub fn capture_group<'a>(
+    re: &Option<regex::Regex>,
+    text: &'a str,
+    group: usize,
+) -> Option<&'a str> {
+    re.as_ref()
+        .and_then(|r| r.captures(text))
+        .and_then(|c| c.get(group))
+        .map(|m| m.as_str())
 }
 
 /// Masks any embedded password in a URL before logging.
@@ -54,7 +126,9 @@ fn snap_tag_start(html: &str, from: usize, abs: usize, marker: &str) -> usize {
     if marker.starts_with('<') {
         abs
     } else {
-        html[from..abs].rfind('<').map_or(abs, |lt| from + lt)
+        html.get(from..abs)
+            .and_then(|s| s.rfind('<'))
+            .map_or(abs, |lt| from + lt)
     }
 }
 
@@ -85,15 +159,23 @@ pub(crate) fn find_first_prioritized_tag_marker(
     })
 }
 
+/// Safely slices `html` between `start` and `end`, clamping to UTF-8 boundaries.
+#[inline]
+pub(crate) fn slice_utf8_clamped(html: &str, start: usize, end: usize) -> &str {
+    let s = html.floor_char_boundary(start.min(html.len()));
+    let e = html.ceil_char_boundary(end.min(html.len())).max(s);
+    html.get(s..e).unwrap_or("")
+}
+
 /// Slices a compact `<head>` sub-window starting at the earliest metadata tag marker
 /// (skipping leading `<style>`/`<script>` tags before canonical/OpenGraph metadata) up to `</head>`.
 pub(crate) fn slice_head_meta<'a>(html: &'a str, meta_markers: &[&str]) -> Option<&'a str> {
     let head_end = html.find("</head>").map(|p| p + 7)?;
-    let head_slice = &html[..head_end];
+    let head_slice = html.get(..head_end)?;
     let head_start = find_earliest_tag_marker(head_slice, 0, meta_markers)
         .or_else(|| head_slice.find("<head"))
         .unwrap_or(0);
-    Some(&html[head_start..head_end])
+    html.get(head_start..head_end)
 }
 
 /// Slices a bounded HTML section starting at the earliest match of `start_markers`
@@ -105,7 +187,7 @@ pub(crate) fn slice_tag_window<'a>(
 ) -> Option<&'a str> {
     let start = find_earliest_tag_marker(html, 0, start_markers)?;
     let end = find_earliest_tag_marker(html, start, end_markers).unwrap_or(html.len());
-    Some(&html[start..end])
+    html.get(start..end)
 }
 
 /// Slices a video list HTML window from the first prioritized container/card start marker
@@ -119,7 +201,7 @@ pub(crate) fn slice_list_window<'a>(
         return slice_before_footer(html);
     };
     let end = find_earliest_tag_marker(html, start, end_markers).unwrap_or(html.len());
-    &html[start..end]
+    html.get(start..end).unwrap_or(html)
 }
 
 /// Slices an HTML string just before footer containers (`<footer`, `id="footer"`, or `id="footer_wrapper"`)
@@ -130,7 +212,7 @@ pub(crate) fn slice_before_footer(html: &str) -> &str {
         .or_else(|| html.find("id=\"footer\""))
         .or_else(|| html.find("id=\"footer_wrapper\""))
         .unwrap_or(html.len());
-    &html[..end_pos]
+    html.get(..end_pos).unwrap_or(html)
 }
 
 /// Validates that an ID query is safe against URL query injection / path traversal (PRD J6)
@@ -158,7 +240,6 @@ pub fn is_valid_id(id: &str) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 

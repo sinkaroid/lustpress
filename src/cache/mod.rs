@@ -30,8 +30,8 @@ pub fn compress_payload(data: Vec<u8>) -> Vec<u8> {
 /// Decompresses bytes if Gzip magic bytes (0x1f, 0x8b) are detected.
 /// Transparently returns raw bytes if uncompressed (ensuring backward compatibility).
 pub fn decompress_payload(data: Vec<u8>) -> Vec<u8> {
-    if data.len() >= 2 && data[0] == 0x1f && data[1] == 0x8b {
-        let mut decoder = GzDecoder::new(&data[..]);
+    if data.starts_with(&[0x1f, 0x8b]) {
+        let mut decoder = GzDecoder::new(data.as_slice());
         let mut decompressed = Vec::new();
         if decoder.read_to_end(&mut decompressed).is_ok() {
             return decompressed;
@@ -52,7 +52,7 @@ async fn compress_payload_async(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 async fn decompress_payload_async(data: Vec<u8>) -> Option<Vec<u8>> {
-    if data.len() < 2 || data[0] != 0x1f || data[1] != 0x8b {
+    if !data.starts_with(&[0x1f, 0x8b]) {
         return Some(data);
     }
     if data.len() <= INLINE_CODEC_LIMIT {
@@ -257,7 +257,6 @@ impl CacheService {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
