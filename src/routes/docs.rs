@@ -24,11 +24,11 @@ pub async fn swagger_ui_handler() -> Html<&'static str> {
     <style>
         body { margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
         .swagger-ui .topbar { display: none; }
-        .lp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; background: #18181b; color: #f4f4f5; border-bottom: 1px solid #27272a; }
+        .lp-bar { position: sticky; top: 0; z-index: 1000; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; background: #18181b; color: #f4f4f5; border-bottom: 1px solid #27272a; }
         .lp-bar label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #d4d4d8; }
         .lp-bar input { padding: 6px 10px; border-radius: 6px; border: 1px solid #3f3f46; background: #09090b; color: #f4f4f5; font-size: 13px; }
         .lp-bar input.lp-url { width: 260px; max-width: 100%; }
-        .lp-bar input.lp-key { width: 190px; max-width: 100%; }
+        .lp-bar input.lp-key { width: 180px; max-width: 100%; }
         .lp-bar button { padding: 6px 12px; border-radius: 6px; border: 1px solid #3f3f46; background: #27272a; color: #f4f4f5; font-size: 13px; cursor: pointer; }
         .lp-bar button.lp-apply { background: #e11d48; border-color: #e11d48; }
         .lp-bar button:hover { filter: brightness(1.1); }
