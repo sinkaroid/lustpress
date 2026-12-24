@@ -5,11 +5,13 @@ use crate::state::AppState;
 use axum::{Router, routing::get};
 
 pub fn create_router(state: AppState) -> Router {
-    let mut router = Router::new()
+    let public_routes = Router::new()
         .route("/", get(status::root_handler))
         .route("/metrics", get(crate::metrics::metrics_handler))
         .route("/docs", get(docs::swagger_ui_handler))
-        .route("/docs/json", get(docs::openapi_json_handler))
+        .route("/docs/json", get(docs::openapi_json_handler));
+
+    let mut protected_routes = Router::new()
         .nest("/pornhub", crate::providers::pornhub::routes())
         .nest("/xnxx", crate::providers::xnxx::routes())
         .nest("/redtube", crate::providers::redtube::routes())
@@ -21,7 +23,7 @@ pub fn create_router(state: AppState) -> Router {
 
     if state.config.lustpress_graphql {
         let schema = crate::graphql::build_schema(state.clone());
-        router = router
+        protected_routes = protected_routes
             .route(
                 "/graphql",
                 get(crate::graphql::graphql_get_handler).post(crate::graphql::graphql_handler),
@@ -29,7 +31,13 @@ pub fn create_router(state: AppState) -> Router {
             .layer(axum::Extension(schema));
     }
 
-    router
+    let protected_routes = protected_routes.route_layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        crate::middleware::auth::auth_middleware,
+    ));
+
+    public_routes
+        .merge(protected_routes)
         .layer(axum::middleware::from_fn(
             crate::metrics::telemetry_middleware,
         ))

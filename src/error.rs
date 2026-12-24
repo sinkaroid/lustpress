@@ -33,11 +33,11 @@ pub enum AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let (status, message) = match &self {
-            AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
-            AppError::Validation(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
+        let (status, message) = match self {
+            AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
+            AppError::Validation(msg) => (StatusCode::BAD_REQUEST, msg),
             // D2: Scraper errors map to 400 for legacy compatibility
-            AppError::Scraper(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
+            AppError::Scraper(msg) => (StatusCode::BAD_REQUEST, msg),
             // D3: Upstream non-2xx returns 502 Bad Gateway
             AppError::Upstream { status: _, url } => {
                 tracing::warn!(url = %url, "Upstream returned non-2xx");

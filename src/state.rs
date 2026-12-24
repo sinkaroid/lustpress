@@ -3,6 +3,7 @@ use crate::config::Config;
 use crate::fetch::FetchService;
 use crate::util::sanitize_url_credentials;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
@@ -21,6 +22,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub cache: Arc<CacheService>,
     pub fetch: Arc<FetchService>,
+    pub auth_key_digest: Option<[u8; 32]>,
     geo_cache: Arc<RwLock<Option<(String, Instant, Duration)>>>,
 }
 
@@ -82,10 +84,21 @@ impl AppState {
             config.user_agent.clone(),
         );
 
+        let auth_key_digest = config
+            .lustpress_auth
+            .as_deref()
+            .map(|key| Sha256::digest(key.as_bytes()).into());
+        if auth_key_digest.is_some() {
+            info!("Incoming API auth enabled (LUSTPRESS_AUTH)");
+        } else {
+            info!("Incoming API auth disabled (default public access)");
+        }
+
         Ok(Self {
             config: Arc::new(config),
             cache: Arc::new(cache),
             fetch: Arc::new(fetch),
+            auth_key_digest,
             geo_cache: Arc::new(RwLock::new(None)),
         })
     }

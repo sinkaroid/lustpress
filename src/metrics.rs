@@ -34,8 +34,11 @@ pub static METRICS_DISK_WRITE: AtomicU64 = AtomicU64::new(0);
 pub static SYSTEM_TOTAL_MEM: AtomicU64 = AtomicU64::new(0);
 pub static SYSTEM_USED_MEM: AtomicU64 = AtomicU64::new(0);
 
+#[cfg_attr(
+    not(all(target_os = "linux", target_env = "gnu")),
+    allow(unused_variables)
+)]
 pub fn init_metrics(malloc_trim: bool) {
-    let _ = malloc_trim;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -63,8 +66,10 @@ pub fn init_metrics(malloc_trim: bool) {
 
             // Opt-in Linux glibc heap trimming offloaded to blocking pool
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
-            if malloc_trim {
-                let _ = tokio::task::spawn_blocking(crate::util::trim_memory).await;
+            if malloc_trim
+                && let Err(err) = tokio::task::spawn_blocking(crate::util::trim_memory).await
+            {
+                tracing::warn!(error = %err, "Periodic malloc_trim task failed");
             }
 
             // Event loop lag measurement (scheduler lag)
