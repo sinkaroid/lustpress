@@ -1,10 +1,12 @@
 use std::env;
+use std::fmt;
 use std::net::SocketAddr;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     pub port: u16,
     pub lustpress_graphql: bool,
+    pub lustpress_auth: Option<String>,
     pub redis_url: Option<String>,
     pub expire_cache_hours: u64,
     pub user_agent: String,
@@ -20,6 +22,44 @@ pub struct Config {
     pub malloc_trim: bool,
     pub cache_compress: bool,
     pub proxy_url: Option<String>,
+}
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("port", &self.port)
+            .field("lustpress_graphql", &self.lustpress_graphql)
+            .field(
+                "lustpress_auth",
+                &self.lustpress_auth.as_ref().map(|_| "***"),
+            )
+            .field("redis_url", &self.redis_url)
+            .field("expire_cache_hours", &self.expire_cache_hours)
+            .field("user_agent", &self.user_agent)
+            .field("cache_max_capacity", &self.cache_max_capacity)
+            .field("cache_max_bytes", &self.cache_max_bytes)
+            .field(
+                "upstream_connect_timeout_secs",
+                &self.upstream_connect_timeout_secs,
+            )
+            .field("upstream_timeout_secs", &self.upstream_timeout_secs)
+            .field("rate_limit_enabled", &self.rate_limit_enabled)
+            .field("trusted_proxy_header", &self.trusted_proxy_header)
+            .field("log_level", &self.log_level)
+            .field("log_client_info", &self.log_client_info)
+            .field("enable_debug_log", &self.enable_debug_log)
+            .field("malloc_trim", &self.malloc_trim)
+            .field("cache_compress", &self.cache_compress)
+            .field("proxy_url", &self.proxy_url)
+            .finish()
+    }
+}
+
+fn read_non_empty(key: &str) -> Option<String> {
+    env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 pub fn parse_bool_env(val: &str) -> bool {
@@ -59,10 +99,9 @@ impl Config {
             Err(_) => false,
         };
 
-        let redis_url = env::var("REDIS_URL")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let lustpress_auth = read_non_empty("LUSTPRESS_AUTH");
+
+        let redis_url = read_non_empty("REDIS_URL");
 
         let expire_cache_hours = match env::var("EXPIRE_CACHE") {
             Ok(val) => val.trim().parse::<u64>().map_err(|_| {
@@ -122,10 +161,7 @@ impl Config {
             Err(_) => false,
         };
 
-        let trusted_proxy_header = env::var("TRUSTED_PROXY_HEADER")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let trusted_proxy_header = read_non_empty("TRUSTED_PROXY_HEADER");
 
         let enable_debug_log = match env::var("ENABLE_DEBUG_LOG") {
             Ok(val) => val.trim().to_lowercase() == "true",
@@ -161,6 +197,7 @@ impl Config {
         Ok(Self {
             port,
             lustpress_graphql,
+            lustpress_auth,
             redis_url,
             expire_cache_hours,
             user_agent,
@@ -194,6 +231,7 @@ mod tests {
             [
                 ("PORT", None::<&str>),
                 ("LUSTPRESS_GRAPHQL", None::<&str>),
+                ("LUSTPRESS_AUTH", None::<&str>),
                 ("ENABLE_DEBUG_LOG", None::<&str>),
                 ("USER_AGENT", None::<&str>),
                 ("MALLOC_TRIM", None::<&str>),
@@ -204,6 +242,7 @@ mod tests {
                 let config = Config::from_env().unwrap();
                 assert_eq!(config.port, 3000);
                 assert!(!config.lustpress_graphql);
+                assert!(config.lustpress_auth.is_none());
                 assert!(!config.enable_debug_log);
                 assert!(!config.malloc_trim);
                 assert!(!config.cache_compress);
@@ -279,6 +318,25 @@ mod tests {
         });
         temp_env::with_var("PROXY_URL", Some("not-a-valid-url"), || {
             assert!(Config::from_env().is_err());
+        });
+    }
+
+    #[test]
+    fn test_lustpress_auth_parsing_and_debug_masking() {
+        temp_env::with_var("LUSTPRESS_AUTH", Some("   "), || {
+            let config = Config::from_env().unwrap();
+            assert!(config.lustpress_auth.is_none());
+            let dbg = format!("{config:?}");
+            assert!(dbg.contains("lustpress_auth: None"));
+        });
+
+        let secret = "my_secret_lp_key";
+        temp_env::with_var("LUSTPRESS_AUTH", Some(" my_secret_lp_key "), || {
+            let config = Config::from_env().unwrap();
+            assert_eq!(config.lustpress_auth.as_deref(), Some(secret));
+            let dbg = format!("{config:?}");
+            assert!(dbg.contains(r#"lustpress_auth: Some("***")"#));
+            assert!(!dbg.contains(secret));
         });
     }
 }

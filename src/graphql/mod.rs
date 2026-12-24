@@ -530,9 +530,9 @@ pub async fn graphql_get_handler(
             req = req.operation_name(op);
         }
         if let Some(vars_raw) = params.variables.filter(|s| !s.trim().is_empty()) {
-            match serde_json::from_str::<serde_json::Value>(&vars_raw) {
-                Ok(val) => {
-                    req = req.variables(Variables::from_json(val));
+            match serde_json::from_str::<Variables>(&vars_raw) {
+                Ok(vars) => {
+                    req = req.variables(vars);
                 }
                 Err(e) => return bad_request_json(format!("Invalid variables JSON: {e}")),
             }

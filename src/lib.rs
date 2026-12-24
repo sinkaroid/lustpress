@@ -18,6 +18,7 @@ pub mod error;
 pub mod fetch;
 pub mod graphql;
 pub mod metrics;
+pub mod middleware;
 pub mod model;
 pub mod providers;
 pub mod routes;

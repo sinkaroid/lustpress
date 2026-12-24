@@ -222,7 +222,7 @@ fn update_swagger_version(
 
 fn run(args: &[String]) -> Result<(), String> {
     let mut dry_run = false;
-    let mut explicit_version: Option<String> = None;
+    let mut explicit_version: Option<&str> = None;
 
     for arg in args {
         if arg == "--dry-run" || arg == "-n" {
@@ -233,7 +233,7 @@ fn run(args: &[String]) -> Result<(), String> {
         } else if arg.starts_with('-') {
             return Err(format!("Unknown flag: {arg}"));
         } else if explicit_version.is_none() {
-            explicit_version = Some(arg.clone());
+            explicit_version = Some(arg.as_str());
         } else {
             return Err(format!("Unexpected argument: {arg}"));
         }
@@ -249,7 +249,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let parsed_old = SemverParts::parse(&old_version)?;
 
     let new_version = match explicit_version {
-        Some(v) => SemverParts::parse(&v)?.format(),
+        Some(v) => SemverParts::parse(v)?.format(),
         None => parsed_old.bump_patch().format(),
     };
 

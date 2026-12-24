@@ -49,13 +49,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 async fn async_main() -> Result<(), Box<dyn Error>> {
     // 1. Parse configuration
-    let config = match Config::from_env() {
-        Ok(cfg) => cfg,
-        Err(err) => {
-            eprintln!("Configuration Error: {err}");
-            std::process::exit(1);
-        }
-    };
+    let config = Config::from_env().map_err(|err| format!("Configuration Error: {err}"))?;
 
     // 3. Initialize structured logging
     let default_filter = if config.enable_debug_log {

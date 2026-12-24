@@ -110,8 +110,8 @@ pub fn capture_group<'a>(
 /// Masks any embedded password in a URL before logging.
 pub fn sanitize_url_credentials(raw_url: &str, fallback: &str) -> String {
     if let Ok(mut parsed) = url::Url::parse(raw_url) {
-        if parsed.password().is_some() {
-            let _ = parsed.set_password(Some("*****"));
+        if parsed.password().is_some() && parsed.set_password(Some("*****")).is_err() {
+            return fallback.to_string();
         }
         parsed.to_string()
     } else {
