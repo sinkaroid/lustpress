@@ -3,8 +3,23 @@
   "info": {
     "title": "Lustpress API",
     "description": "Unified REST + GraphQL API for PornHub and other R18 platforms",
-    "version": "9.1.16"
+    "version": "9.1.18"
   },
+  "servers": [
+    {
+      "url": "http://localhost:3000",
+      "description": "Local default"
+    },
+    {
+      "url": "{baseUrl}",
+      "description": "Custom self-hosted instance",
+      "variables": {
+        "baseUrl": {
+          "default": "http://localhost:3000"
+        }
+      }
+    }
+  ],
   "paths": {
     "/metrics": {
       "get": {
@@ -52,8 +67,22 @@
           "Pornhub"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/pornhub/search": {
@@ -82,8 +111,22 @@
           "Pornhub"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/pornhub/random": {
@@ -94,8 +137,22 @@
           "Pornhub"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/pornhub/related": {
@@ -116,8 +173,22 @@
           "Pornhub"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xnxx/get": {
@@ -138,8 +209,22 @@
           "XNXX"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xnxx/search": {
@@ -168,8 +253,22 @@
           "XNXX"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xnxx/related": {
@@ -190,8 +289,22 @@
           "XNXX"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xnxx/random": {
@@ -202,8 +315,22 @@
           "XNXX"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/redtube/get": {
@@ -224,8 +351,22 @@
           "RedTube"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/redtube/search": {
@@ -254,8 +395,22 @@
           "RedTube"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/redtube/related": {
@@ -276,8 +431,22 @@
           "RedTube"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/redtube/random": {
@@ -288,8 +457,22 @@
           "RedTube"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xvideos/get": {
@@ -310,8 +493,22 @@
           "Xvideos"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xvideos/search": {
@@ -340,8 +537,22 @@
           "Xvideos"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xvideos/random": {
@@ -352,8 +563,22 @@
           "Xvideos"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xvideos/related": {
@@ -374,8 +599,22 @@
           "Xvideos"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xhamster/get": {
@@ -396,8 +635,22 @@
           "Xhamster"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xhamster/search": {
@@ -426,8 +679,22 @@
           "Xhamster"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xhamster/random": {
@@ -438,8 +705,22 @@
           "Xhamster"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/xhamster/related": {
@@ -460,8 +741,22 @@
           "Xhamster"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/youporn/get": {
@@ -482,8 +777,22 @@
           "YouPorn"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/youporn/search": {
@@ -512,8 +821,22 @@
           "YouPorn"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/youporn/related": {
@@ -534,8 +857,22 @@
           "YouPorn"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/youporn/random": {
@@ -546,8 +883,22 @@
           "YouPorn"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/eporner/get": {
@@ -568,8 +919,22 @@
           "EPorner"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/eporner/search": {
@@ -598,8 +963,22 @@
           "EPorner"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/eporner/related": {
@@ -620,8 +999,22 @@
           "EPorner"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/eporner/random": {
@@ -632,8 +1025,22 @@
           "EPorner"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/txxx/get": {
@@ -654,8 +1061,22 @@
           "TXXX"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/txxx/search": {
@@ -684,8 +1105,22 @@
           "TXXX"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/txxx/related": {
@@ -706,8 +1141,22 @@
           "TXXX"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     },
     "/txxx/random": {
@@ -718,12 +1167,42 @@
           "TXXX"
         ],
         "responses": {
-          "200": {}
-        }
+          "200": {},
+          "401": {
+            "description": "Unauthorized (when LUSTPRESS_AUTH is configured)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          },
+          {
+            "apiKeyQuery": []
+          }
+        ]
       }
     }
   },
   "components": {
-    "schemas": {}
+    "schemas": {},
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "apiKeyHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key"
+      },
+      "apiKeyQuery": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "lustpress_auth"
+      }
+    }
   }
 }
