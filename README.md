@@ -50,7 +50,7 @@ As a result, developers often need to implement their own scraping logic, build 
 
 Lustpress aims to simplify this process by providing a unified interface for accessing data across multiple r18 sites. Instead of maintaining separate implementations, developers can rely on Lustpress to reduce complexity and development overhead.
 
-The current state of the service is **free to use**, meaning anonymous usage is allowed. No authentication is required, and **CORS is enabled** to support browser-based applications.
+The current state of the service is **free to use**, meaning anonymous usage is allowed by default. No authentication is required unless you enable optional `LUSTPRESS_AUTH` API key protection, and **CORS is enabled** to support browser-based applications.
 
 ## The solution
 
@@ -63,7 +63,7 @@ Don't make it long, make it short. All processed through single rest endpoint bi
 - Provides a consistent and structured response format across all sources.
 - Extracted objects are normalized and reassembled to support extensibility.
 - Unified interface supporting **get**, **search**, and **random** methods.
-- Planned support for optional **JWT authentication** in future releases.
+- Optional **`LUSTPRESS_AUTH` API key** protection (`Authorization: Bearer`, `X-API-Key`, or `?lustpress_auth=`).
 - Primarily based on pure scraping techniques (with limited exceptions where required).
 
 ## Running tests
@@ -97,6 +97,11 @@ To handle several requests, You also need [Redis](https://redis.io/) for persist
 Rename `.env.schema` to `.env` and fill the value with your own
 
 ```bash
+# optional: require API key on provider REST routes and /graphql (default unset/empty = no auth)
+# accepted via `Authorization: Bearer <key>`, `X-API-Key: <key>`, or `?lustpress_auth=<key>` (headers recommended; URL query keys may be logged by reverse proxies/browser history)
+# always public: '/', '/metrics', '/docs', and '/docs/json'
+# LUSTPRESS_AUTH = "lustpress"
+
 # Enable or disable the GraphQL endpoint (/graphql). Set to true to enable.
 LUSTPRESS_GRAPHQL = true
 
@@ -197,6 +202,25 @@ This approach runs in **< 1ms** compared to 5-10s with a headless browser, uses 
 
 The solver logic lives in [`src/fetch.rs`](src/fetch.rs). If Pornhub changes its obfuscation pattern, update the solver logic in that file.
 
+### Authentication (Optional)
+
+By default, leaving `LUSTPRESS_AUTH` unset, empty, or whitespace-only keeps every endpoint public (no authentication required).
+
+When `LUSTPRESS_AUTH` is set, provider REST routes and `/graphql` require the key using the first matching transport (no fallthrough on an invalid header):
+
+1. `Authorization: Bearer <key>` (recommended)
+2. `X-API-Key: <key>`
+3. `?lustpress_auth=<key>` (query auth adds `Referrer-Policy: no-referrer`; does not collide with `?key=` search queries)
+
+Always public: `/`, `/metrics`, `/docs`, `/docs/json`, and `OPTIONS` CORS preflight. Missing or invalid credentials return `401 Unauthorized` with `{"success":false,"message":"Unauthorized"}`.
+
+```bash
+curl -H "Authorization: Bearer lustpress" "http://localhost:3000/pornhub/search?key=amateur"
+curl -H "X-API-Key: lustpress" -X POST http://localhost:3000/graphql \
+  -H "Content-Type: application/json" \
+  -d '{"query":"{ __typename }"}'
+```
+
 ### Proxy Support
 
 > [!TIP]
@@ -290,6 +314,8 @@ cargo test-graphql
 ## Playground
 
 https://sinkaroid.github.io/lustpress
+
+Both the hosted GitHub Pages playground and self-hosted `/docs` include a **Base URL + optional Auth Key** form bar (saved in `localStorage`) so you can target any self-hosted instance and send `Authorization: Bearer <key>` automatically on same-origin requests.
 
 ## Graphql
 
@@ -524,6 +550,7 @@ https://sinkaroid.github.io/lustpress/#api-txxx
 
     HTTP/1.1 200 OK
     HTTP/1.1 400 Bad Request
+    HTTP/1.1 401 Unauthorized
     HTTP/1.1 500 Fail to get data
 
 ## Frequently asked questions
